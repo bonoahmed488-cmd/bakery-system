@@ -5,13 +5,26 @@ import hashlib
 from datetime import datetime
 
 # ==========================================
-# 1. إعدادات الصفحة الأساسية
+# 1. إعدادات الصفحة الأساسية وتصميم الشاشة
 # ==========================================
 st.set_page_config(
     page_title="فطاير جمعية العدان التركي",
     page_icon="🥐",
     layout="wide"
 )
+
+# كود CSS لتكبير الأزرار وتصغير الفراغات
+st.markdown("""
+    <style>
+        /* تصغير المسافة العلوية */
+        .block-container {padding-top: 2rem; padding-bottom: 1rem;}
+        /* تصغير القائمة الجانبية */
+        [data-testid="stSidebar"] {width: 200px !important;}
+        [data-testid="stSidebar"] .block-container {padding-top: 2rem;}
+        /* تكبير خط الأزرار */
+        .stButton>button {font-size: 16px !important; height: 70px !important;}
+    </style>
+""", unsafe_allow_html=True)
 
 # ==========================================
 # 2. دالة تشفير كلمات المرور
@@ -88,12 +101,9 @@ def show_login_page():
                     st.error("❌ اسم المستخدم أو كلمة المرور غير صحيحة")
 
 # ==========================================
-# 6. شاشة المبيعات (التبويبات)
+# 6. شاشة المبيعات (المحسنة)
 # ==========================================
 def show_sales():
-    st.title("🧾 شاشة الكاشير")
-    
-    # تأمين السلة عشان ميعملش خطأ
     if 'cart' not in st.session_state:
         st.session_state['cart'] = []
     
@@ -129,29 +139,27 @@ def show_sales():
         }
     }
     
-    # تقسيم الشاشة: اليمين للتبويبات (أكبر)، الشمال للسلة
-    col_menu, col_cart = st.columns([2.5, 1])
+    # تغيير النسب: الأزرار 75% والسلة 25%
+    col_menu, col_cart = st.columns([3, 1])
     
     with col_menu:
-        # عمل التبويبات
         tabs = st.tabs(list(menu_data.keys()))
-        
         for i, (category, items) in enumerate(menu_data.items()):
             with tabs[i]:
-                # عرض الأزرار في شبكة (3 أعمدة)
+                # عرض الأزرار في 3 أعمدة لتكون عريضة
                 cols = st.columns(3)
                 for index, (item_name, item_price) in enumerate(items.items()):
                     col_index = index % 3
                     with cols[col_index]:
+                        # تم تكبير الأزرار عبر CSS بالأعلى
                         if st.button(f"{item_name}\n{item_price:.3f} د.ك", key=f"btn_{item_name}", use_container_width=True):
                             st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
                             st.rerun()
 
     with col_cart:
-        st.subheader("🛒 سلة الفاتورة")
-        
+        st.subheader("🛒 السلة")
         if not st.session_state['cart']:
-            st.info("السلة فارغة.")
+            st.info("فارغة.")
         else:
             df_cart = pd.DataFrame(st.session_state['cart'])
             df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
@@ -162,7 +170,7 @@ def show_sales():
             total_bill = df_grouped['total'].sum()
             st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
             
-            if st.button("✅ حفظ وطباعة الفاتورة", use_container_width=True, type="primary"):
+            if st.button("✅ حفظ الفاتورة", use_container_width=True, type="primary"):
                 conn = sqlite3.connect('restaurant.db')
                 c = conn.cursor()
                 for _, row in df_grouped.iterrows():
@@ -171,11 +179,11 @@ def show_sales():
                 conn.commit()
                 conn.close()
                 
-                st.success("تم حفظ الفاتورة!")
+                st.success("تم الحفظ!")
                 st.session_state['cart'] = [] 
                 st.rerun()
                 
-            if st.button("🗑️ إلغاء الفاتورة", use_container_width=True):
+            if st.button("🗑️ إلغاء", use_container_width=True):
                 st.session_state['cart'] = []
                 st.rerun()
 
@@ -186,8 +194,8 @@ def show_main_app():
     role = st.session_state['role']
     
     with st.sidebar:
-        st.markdown(f"### مرحباً، {st.session_state['username']} 👋")
-        st.markdown(f"**الصلاحية:** {role}")
+        st.markdown(f"### {st.session_state['username']} 👋")
+        st.markdown(f"**{role}**")
         st.write("---")
         
         if role == "مدير":
@@ -200,7 +208,7 @@ def show_main_app():
             page = "الرئيسية"
             
         st.write("---")
-        if st.button("🚪 تسجيل الخروج", use_container_width=True):
+        if st.button("🚪 خروج", use_container_width=True):
             st.session_state.clear()
             st.rerun()
 
