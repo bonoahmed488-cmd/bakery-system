@@ -10,7 +10,7 @@ from datetime import datetime
 st.set_page_config(
     page_title="فطاير جمعية العدان التركي",
     page_icon="🥐",
-    layout="wide" # عملت الشاشة عريضة عشان الأزرار تاخد مساحة
+    layout="wide"
 )
 
 # ==========================================
@@ -26,7 +26,6 @@ def init_db():
     conn = sqlite3.connect('restaurant.db')
     c = conn.cursor()
     
-    # جدول المستخدمين
     c.execute('''CREATE TABLE IF NOT EXISTS users(
             username TEXT PRIMARY KEY, password TEXT, role TEXT)''')
     
@@ -36,7 +35,6 @@ def init_db():
         c.execute("INSERT INTO users VALUES (?,?,?)", ('cashier', make_hashes('123456'), 'كاشير'))
         c.execute("INSERT INTO users VALUES (?,?,?)", ('accountant', make_hashes('123456'), 'محاسب'))
     
-    # جدول المبيعات
     c.execute('''CREATE TABLE IF NOT EXISTS sales(
             id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item TEXT, price REAL, qty INTEGER, total REAL, user TEXT)''')
     
@@ -84,18 +82,21 @@ def show_login_page():
                     st.session_state['logged_in'] = True
                     st.session_state['username'] = username
                     st.session_state['role'] = role
-                    st.session_state['cart'] = [] # السلة فاضية عند الدخول
+                    st.session_state['cart'] = [] 
                     st.rerun()
                 else:
                     st.error("❌ اسم المستخدم أو كلمة المرور غير صحيحة")
 
 # ==========================================
-# 6. شاشة المبيعات (الأزرار والسلة)
+# 6. شاشة المبيعات (التبويبات)
 # ==========================================
 def show_sales():
     st.title("🧾 شاشة الكاشير")
     
-    # المنيو الحقيقي الخاص بالمطعم (حسب الصور اللي بعتها)
+    # تأمين السلة عشان ميعملش خطأ
+    if 'cart' not in st.session_state:
+        st.session_state['cart'] = []
+    
     menu_data = {
         "المشلتت": {
             "مشلتت سادة": 1.500, "مشلتت قشطة عسل": 1.750, "مشلتت كرافت": 1.750,
@@ -128,34 +129,31 @@ def show_sales():
         }
     }
     
-    # تقسيم الشاشة: الجزء اليمين للأزرار (أكبر)، والجزء الشمال للسلة والفاتورة
-    col_menu, col_cart = st.columns([2, 1])
+    # تقسيم الشاشة: اليمين للتبويبات (أكبر)، الشمال للسلة
+    col_menu, col_cart = st.columns([2.5, 1])
     
     with col_menu:
-        st.subheader("اختر الصنف (اضغط على الزر):")
+        # عمل التبويبات
+        tabs = st.tabs(list(menu_data.keys()))
         
-        # عرض الأزرار لكل فئة
-        for category, items in menu_data.items():
-            st.markdown(f"**{category}**")
-            # عمل شبكة أزرار (3 أعمدة)
-            cols = st.columns(3) 
-            for index, (item_name, item_price) in enumerate(items.items()):
-                col_index = index % 3
-                with cols[col_index]:
-                    if st.button(f"{item_name}\n{item_price:.3f} د.ك", key=f"btn_{item_name}", use_container_width=True):
-                        # إضافة الصنف للسلة
-                        st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
-                        st.rerun()
-            st.write("---")
-            
+        for i, (category, items) in enumerate(menu_data.items()):
+            with tabs[i]:
+                # عرض الأزرار في شبكة (3 أعمدة)
+                cols = st.columns(3)
+                for index, (item_name, item_price) in enumerate(items.items()):
+                    col_index = index % 3
+                    with cols[col_index]:
+                        if st.button(f"{item_name}\n{item_price:.3f} د.ك", key=f"btn_{item_name}", use_container_width=True):
+                            st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
+                            st.rerun()
+
     with col_cart:
-        st.subheader("🛒 سلة الفاتورة الحالية")
+        st.subheader("🛒 سلة الفاتورة")
         
         if not st.session_state['cart']:
-            st.info("السلة فارغة، اختر أصناف من اليمين.")
+            st.info("السلة فارغة.")
         else:
             df_cart = pd.DataFrame(st.session_state['cart'])
-            # تجميع الأصناف المكررة وحساب الكمية
             df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
             df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
             
@@ -173,8 +171,8 @@ def show_sales():
                 conn.commit()
                 conn.close()
                 
-                st.success("تم حفظ الفاتورة بنجاح!")
-                st.session_state['cart'] = [] # تفريغ السلة
+                st.success("تم حفظ الفاتورة!")
+                st.session_state['cart'] = [] 
                 st.rerun()
                 
             if st.button("🗑️ إلغاء الفاتورة", use_container_width=True):
