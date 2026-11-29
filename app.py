@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import sqlite3
 import hashlib
+from datetime import datetime
 
 # ==========================================
 # 1. إعدادات الصفحة الأساسية
@@ -9,7 +10,7 @@ import hashlib
 st.set_page_config(
     page_title="فطاير جمعية العدان التركي",
     page_icon="🥐",
-    layout="centered"
+    layout="wide" # عملت الشاشة عريضة عشان الأزرار تاخد مساحة
 )
 
 # ==========================================
@@ -29,7 +30,6 @@ def init_db():
     c.execute('''CREATE TABLE IF NOT EXISTS users(
             username TEXT PRIMARY KEY, password TEXT, role TEXT)''')
     
-    # إضافة المستخدمين الافتراضيين
     c.execute("SELECT * FROM users WHERE username='admin'")
     if not c.fetchone():
         c.execute("INSERT INTO users VALUES (?,?,?)", ('admin', make_hashes('admin123'), 'مدير'))
@@ -40,18 +40,6 @@ def init_db():
     c.execute('''CREATE TABLE IF NOT EXISTS sales(
             id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item TEXT, price REAL, qty INTEGER, total REAL, user TEXT)''')
     
-    # جدول المشتريات
-    c.execute('''CREATE TABLE IF NOT EXISTS purchases(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item TEXT, qty REAL, price REAL, total REAL)''')
-
-    # جدول المصروفات
-    c.execute('''CREATE TABLE IF NOT EXISTS expenses(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, category TEXT, amount REAL, notes TEXT)''')
-
-    # جدول الرواتب
-    c.execute('''CREATE TABLE IF NOT EXISTS salaries(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT, employee TEXT, basic REAL, allowances REAL, deductions REAL, net REAL)''')
-
     conn.commit()
     conn.close()
 
@@ -83,60 +71,115 @@ def show_login_page():
     st.markdown("<h4 style='text-align: center;'>نظام إدارة المبيعات والمحاسبة</h4>", unsafe_allow_html=True)
     st.write("---")
 
-    with st.form("login_form"):
-        username = st.text_input("👤 اسم المستخدم")
-        password = st.text_input("🔒 كلمة المرور", type="password")
-        submit = st.form_submit_button("تسجيل الدخول", use_container_width=True)
+    col1, col2, col3 = st.columns([1,2,1])
+    with col2:
+        with st.form("login_form"):
+            username = st.text_input("👤 اسم المستخدم")
+            password = st.text_input("🔒 كلمة المرور", type="password")
+            submit = st.form_submit_button("تسجيل الدخول", use_container_width=True)
 
-        if submit:
-            role = login_user(username, password)
-            if role:
-                st.session_state['logged_in'] = True
-                st.session_state['username'] = username
-                st.session_state['role'] = role
-                st.rerun()
-            else:
-                st.error("❌ اسم المستخدم أو كلمة المرور غير صحيحة")
+            if submit:
+                role = login_user(username, password)
+                if role:
+                    st.session_state['logged_in'] = True
+                    st.session_state['username'] = username
+                    st.session_state['role'] = role
+                    st.session_state['cart'] = [] # السلة فاضية عند الدخول
+                    st.rerun()
+                else:
+                    st.error("❌ اسم المستخدم أو كلمة المرور غير صحيحة")
 
 # ==========================================
-# 6. شاشة المبيعات (الكاشير)
+# 6. شاشة المبيعات (الأزرار والسلة)
 # ==========================================
 def show_sales():
-    st.title("🧾 شاشة المبيعات (الكاشير)")
+    st.title("🧾 شاشة الكاشير")
     
-    # المنيو
-    menu = {
-        "فطائر": ["فطيرة جبن", "فطيرة زعتر", "فطيرة لحمة", "فطيرة سبانخ", "فطيرة دجاج", "فطيرة بيتزا"],
-        "معجنات": ["كرواسون", "معجنات جبن", "معجنات نوتيلا"],
-        "مشروبات": ["شاي", "قهوة", "بيبسي", "مياه"]
+    # المنيو الحقيقي الخاص بالمطعم (حسب الصور اللي بعتها)
+    menu_data = {
+        "المشلتت": {
+            "مشلتت سادة": 1.500, "مشلتت قشطة عسل": 1.750, "مشلتت كرافت": 1.750,
+            "مشلتت لحم": 1.750, "مشلتت حلوم": 1.750, "مشلتت عكاوي": 1.750,
+            "مشلتت بيتزا": 1.750, "مشلتت لبنة": 1.750, "مشلتت نوتيلا": 1.750, "مشلتت دجاج": 1.750
+        },
+        "اللحوم": {
+            "لحم سادة طازج": 0.450, "لحم ديس رمان": 0.500, "نقانق سادة": 0.400,
+            "نقانق كاتشب": 0.500, "دجاج مكسيكي": 0.500, "همبرجر": 0.600, "شاورما دجاج": 0.500
+        },
+        "الأجبان": {
+            "جبن عكاوي": 0.450, "جبن حلوم سادة": 0.450, "جبن موزاريلا": 0.450, "جبن كرافت": 0.450,
+            "لبنة سادة": 0.500, "لبنة فلافل": 0.500, "بيض سادة": 0.500, "بيض نقانق": 0.600
+        },
+        "الخضروات": {
+            "فلافل مشكل": 0.350, "بطاطا مهروسة": 0.350, "محمرة سادة": 0.400, 
+            "زعتر سادة مفتوح": 0.250, "زعتر جبن": 0.500, "سبانخ سادة": 0.400
+        },
+        "البيتزا": {
+            "بيتزا خضار": 2.000, "بيتزا مرجريتا": 2.000, "بيتزا لحم": 2.000, "بيتزا دجاج": 2.000
+        },
+        "الوجبات": {
+            "وجبة تشكن": 1.500, "وجبة طلياني": 1.500, "وجبة شح": 1.500, "وجبة زعيم": 1.500
+        },
+        "المقبلات": {
+            "شيبسي": 0.500, "بطاطا مقلية": 0.750
+        },
+        "المشروبات": {
+            "بيبسي": 0.150, "سفن اب": 0.150, "مياه": 0.100
+        }
     }
     
-    with st.form("sales_form"):
-        col1, col2 = st.columns(2)
-        with col1:
-            category = st.selectbox("الفئة:", list(menu.keys()))
-        with col2:
-            item = st.selectbox("الصنف:", menu[category])
-            
-        price = st.number_input("السعر (د.ك):", min_value=0.050, value=0.350, step=0.050)
-        qty = st.number_input("الكمية:", min_value=1, value=1, step=1)
+    # تقسيم الشاشة: الجزء اليمين للأزرار (أكبر)، والجزء الشمال للسلة والفاتورة
+    col_menu, col_cart = st.columns([2, 1])
+    
+    with col_menu:
+        st.subheader("اختر الصنف (اضغط على الزر):")
         
-        if st.form_submit_button("➕ تسجيل البيع", use_container_width=True):
-            total = price * qty
-            conn = sqlite3.connect('restaurant.db')
-            c = conn.cursor()
-            c.execute("INSERT INTO sales (date, item, price, qty, total, user) VALUES (date('now'), ?, ?, ?, ?, ?)",
-                      (item, price, qty, total, st.session_state['username']))
-            conn.commit()
-            conn.close()
-            st.success(f"تم تسجيل بيع {qty} من {item} بإجمالي {total:.3f} د.ك")
-
-    st.write("---")
-    st.subheader("آخر المبيعات")
-    conn = sqlite3.connect('restaurant.db')
-    df = pd.read_sql_query("SELECT date as 'التاريخ', item as 'الصنف', price as 'السعر', qty as 'الكمية', total as 'الإجمالي' FROM sales ORDER BY id DESC LIMIT 10", conn)
-    st.dataframe(df, use_container_width=True)
-    conn.close()
+        # عرض الأزرار لكل فئة
+        for category, items in menu_data.items():
+            st.markdown(f"**{category}**")
+            # عمل شبكة أزرار (3 أعمدة)
+            cols = st.columns(3) 
+            for index, (item_name, item_price) in enumerate(items.items()):
+                col_index = index % 3
+                with cols[col_index]:
+                    if st.button(f"{item_name}\n{item_price:.3f} د.ك", key=f"btn_{item_name}", use_container_width=True):
+                        # إضافة الصنف للسلة
+                        st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
+                        st.rerun()
+            st.write("---")
+            
+    with col_cart:
+        st.subheader("🛒 سلة الفاتورة الحالية")
+        
+        if not st.session_state['cart']:
+            st.info("السلة فارغة، اختر أصناف من اليمين.")
+        else:
+            df_cart = pd.DataFrame(st.session_state['cart'])
+            # تجميع الأصناف المكررة وحساب الكمية
+            df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
+            df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
+            
+            st.dataframe(df_grouped[['item', 'qty', 'total']], use_container_width=True, hide_index=True)
+            
+            total_bill = df_grouped['total'].sum()
+            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
+            
+            if st.button("✅ حفظ وطباعة الفاتورة", use_container_width=True, type="primary"):
+                conn = sqlite3.connect('restaurant.db')
+                c = conn.cursor()
+                for _, row in df_grouped.iterrows():
+                    c.execute("INSERT INTO sales (date, item, price, qty, total, user) VALUES (?, ?, ?, ?, ?, ?)",
+                              (datetime.now().strftime("%Y-%m-%d %H:%M"), row['item'], row['price'], row['qty'], row['total'], st.session_state['username']))
+                conn.commit()
+                conn.close()
+                
+                st.success("تم حفظ الفاتورة بنجاح!")
+                st.session_state['cart'] = [] # تفريغ السلة
+                st.rerun()
+                
+            if st.button("🗑️ إلغاء الفاتورة", use_container_width=True):
+                st.session_state['cart'] = []
+                st.rerun()
 
 # ==========================================
 # 7. الشاشة الرئيسية وإدارة الصلاحيات
@@ -149,13 +192,12 @@ def show_main_app():
         st.markdown(f"**الصلاحية:** {role}")
         st.write("---")
         
-        # أزرار التنقل (تظهر حسب الصلاحية)
         if role == "مدير":
-            page = st.radio("انتقل إلى:", ["الرئيسية", "المبيعات", "المشتريات", "المصروفات", "الرواتب"])
+            page = st.radio("انتقل إلى:", ["المبيعات", "المشتريات", "المصروفات", "الرواتب", "التقارير"])
         elif role == "كاشير":
             page = st.radio("انتقل إلى:", ["المبيعات"])
         elif role == "محاسب":
-            page = st.radio("انتقل إلى:", ["المشتريات", "المصروفات", "الرواتب"])
+            page = st.radio("انتقل إلى:", ["المشتريات", "المصروفات", "الرواتب", "التقارير"])
         else:
             page = "الرئيسية"
             
@@ -164,12 +206,7 @@ def show_main_app():
             st.session_state.clear()
             st.rerun()
 
-    # عرض الشاشة المطلوبة
-    if page == "الرئيسية" or page is None:
-        st.title("🏠 الشاشة الرئيسية")
-        st.success("مرحباً بك في نظام إدارة المطعم.")
-        st.info("استخدم القائمة الجانبية للتنقل بين الشاشات.")
-    elif page == "المبيعات":
+    if page == "المبيعات":
         show_sales()
     elif page == "المشتريات":
         st.title("📦 المشتريات")
@@ -180,6 +217,9 @@ def show_main_app():
     elif page == "الرواتب":
         st.title("👨‍🍳 الرواتب")
         st.info("سيتم إضافة شاشة الرواتب هنا قريباً.")
+    elif page == "التقارير":
+        st.title("📊 التقارير")
+        st.info("سيتم إضافة شاشة التقارير هنا قريباً.")
 
 # ==========================================
 # 8. إدارة حالة التطبيق
