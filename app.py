@@ -3,6 +3,7 @@ import pandas as pd
 import sqlite3
 import hashlib
 from datetime import datetime
+import streamlit.components.v1 as components
 
 # ==========================================
 # 1. إعدادات الصفحة الأساسية
@@ -13,47 +14,45 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS لتكبير الأزرار، تصغير القائمة الجانبية، وعمل خط عريض للأسعار
+# كود CSS لتكبير الأزرار وتصغير الفراغات
 st.markdown("""
     <style>
         .block-container {padding-top: 2rem; padding-bottom: 1rem;}
-        
-        /* تصغير القائمة الجانبية */
         [data-testid="stSidebar"] {width: 220px !important;}
         
-        /* تنسيق الأزرار عشان تشبه الكروت */
-        div.stButton > button {
-            height: 90px !important;
-            width: 100% !important;
-            border-radius: 12px !important;
-            background-color: #ffffff !important;
-            border: 1px solid #d1d5db !important;
-            color: #1f2937 !important;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
-            transition: all 0.2s !important;
+        /* تصميم الكارت (الزرار) */
+        .menu-card {
+            background-color: #ffffff;
+            border: 1px solid #e5e7eb;
+            border-radius: 12px;
+            padding: 15px 10px;
+            text-align: center;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            cursor: pointer;
+            transition: all 0.2s ease;
+            height: 100px; /* ارتفاع ثابت للكارت */
             display: flex;
             flex-direction: column;
             justify-content: center;
             align-items: center;
+            margin-bottom: 10px;
         }
-        
-        div.stButton > button:hover {
-            border-color: #ef4444 !important;
-            background-color: #fef2f2 !important;
+        .menu-card:hover {
+            border-color: #d32f2f;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            transform: translateY(-2px);
         }
-        
-        /* تنسيق النص جوه الزرار */
-        div.stButton > button p {
-            font-size: 18px !important; /* حجم اسم الصنف */
-            font-weight: bold !important;
-            margin: 0;
+        .item-name {
+            font-size: 18px;
+            font-weight: bold;
+            color: #1f2937;
+            margin-bottom: 5px;
             line-height: 1.2;
         }
-        
-        div.stButton > button span {
-            font-size: 15px !important; /* حجم السعر */
-            font-weight: 900 !important; /* خط عريض للسعر */
-            color: #d32f2f !important; /* لون أحمر للسعر */
+        .item-price {
+            font-size: 16px;
+            font-weight: 900;
+            color: #d32f2f;
         }
     </style>
 """, unsafe_allow_html=True)
@@ -171,22 +170,27 @@ def show_sales():
         }
     }
     
-    # الأزرار تاخد 3/4 المساحة والسلة 1/4
     col_menu, col_cart = st.columns([3, 1])
     
     with col_menu:
         tabs = st.tabs(list(menu_data.keys()))
         for i, (category, items) in enumerate(menu_data.items()):
             with tabs[i]:
-                # عرض الأزرار في 3 أعمدة
                 cols = st.columns(3)
                 for index, (item_name, item_price) in enumerate(items.items()):
                     col_index = index % 3
                     with cols[col_index]:
-                        # ده التعديل المهم: بنبعت الاسم والسعر في سطرين
-                        button_label = f"**{item_name}**\n\n:red[**{item_price:.3f} د.ك**]"
+                        # استخدام HTML لتصميم الكارت
+                        button_html = f"""
+                            <div class="menu-card">
+                                <div class="item-name">{item_name}</div>
+                                <div class="item-price">{item_price:.3f} د.ك</div>
+                            </div>
+                        """
+                        st.markdown(button_html, unsafe_allow_html=True)
                         
-                        if st.button(button_label, key=f"btn_{item_name}", use_container_width=True):
+                        # زر خفي عشان الكاشير يدوس عليه
+                        if st.button(f"إضافة {item_name}", key=f"btn_{item_name}", use_container_width=True):
                             st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
                             st.rerun()
 
