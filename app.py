@@ -33,7 +33,7 @@ st.markdown("""
     /* Streamlit يحط margin سالب تحت الـmarkdown بيقص آخر سطر في الكروت */
     [data-testid="stMarkdownContainer"]:has(> div) { margin-bottom: 0 !important; }
     .block-container {
-        padding-top: 3.6rem !important; padding-bottom: 1rem !important;
+        padding-top: 3.6rem !important; padding-bottom: 5rem !important;
         padding-left: 1.2rem !important; padding-right: 1.2rem !important;
         max-width: 100% !important;
     }
@@ -164,6 +164,7 @@ IMAGES_DIR = "images"   # ضع صور الأصناف هنا بنفس اسم ال
 # ولو مفيش يشتغل على ملف SQLite المحلي زي الأول.
 # ------------------------------------------------------------------
 import re
+import math
 import time
 import tempfile
 import numpy as np
@@ -1294,20 +1295,14 @@ def show_cashier():
 # ==========================================
 def show_history():
     st.markdown("<div class='page-title'>📊 سجل المبيعات</div>", unsafe_allow_html=True)
-    c_from, c_to = st.columns(2)
-    with c_from:
-        d_from = st.date_input("من تاريخ", value=datetime.now().date())
-    with c_to:
-        d_to = st.date_input("إلى تاريخ", value=datetime.now().date())
+    a, b = period_picker("sales", 0)
+    if b < a:
+        st.warning("تاريخ البداية أكبر من تاريخ النهاية.")
+        return
+    d_from, d_to = str(a), str(b)
 
-    conn = get_connection()
-    df = read_sql(
-        """SELECT receipt_no, date, item, price, qty, total, payment_method, user
-           FROM sales WHERE substr(date, 1, 10) BETWEEN ? AND ? ORDER BY id DESC""",
-        conn, params=(str(d_from), str(d_to))
-    )
-    conn.close()
-
+    df = q_df("""SELECT receipt_no, date, item, price, qty, total, payment_method, user
+                 FROM sales WHERE substr(date, 1, 10) BETWEEN ? AND ? ORDER BY id DESC""", (d_from, d_to))
     if df.empty:
         st.info("لا توجد مبيعات في هذه الفترة.")
         return
@@ -1315,14 +1310,33 @@ def show_history():
     invoices = (df.groupby(["receipt_no", "date", "payment_method", "user"], as_index=False)
                   .agg(pcs=("qty", "sum"), الإجمالي=("total", "sum"))
                   .sort_values("date", ascending=False))
+    total = float(df["total"].sum())
+    n_inv = int(invoices.shape[0])
+    avg = total / n_inv if n_inv else 0.0
+    cash = float(df[df["payment_method"] == "كاش"]["total"].sum())
+    other = total - cash
+    q_s = "SELECT COALESCE(SUM(total),0) FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?"
+    q_n = "SELECT COUNT(DISTINCT receipt_no) FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?"
+    prev_s, prev_n = _prev_sum(q_s, a, b), _prev_sum(q_n, a, b)
+    kpi_cards([
+        ("💰 إجمالي المبيعات", money(total), _delta_html(total, prev_s), REP_COLORS["sales"]),
+        ("🧾 عدد الفواتير", f"{n_inv}", _delta_html(n_inv, prev_n), "#0ea5e9"),
+        ("🛍️ متوسط الفاتورة", money(avg), _delta_html(avg, prev_s / prev_n if prev_n else 0), "#14b8a6"),
+        ("💵 كاش", money(cash), f"<div class='d flat'>{cash / total * 100:.0f}% من المبيعات</div>", "#f59e0b"),
+        ("💳 كي نت / تحويل", money(other), f"<div class='d flat'>{other / total * 100:.0f}% من المبيعات</div>", "#8b5cf6"),
+    ])
 
-    cash = df[df["payment_method"] == "كاش"]["total"].sum()
-    knet = df[df["payment_method"] != "كاش"]["total"].sum()
-    m4, m3, m2, m1 = st.columns(4)
-    m4.metric("إجمالي المبيعات", f"{df['total'].sum():.3f} د.ك")
-    m3.metric("عدد الفواتير", invoices.shape[0])
-    m2.metric("كاش", f"{cash:.3f} د.ك")
-    m1.metric("كي نت", f"{knet:.3f} د.ك")
+    daily_bar_card("📊 المبيعات يومياً", df.assign(d=df["date"].str[:10]), "d", "total", d_from, d_to, REP_COLORS["sales"])
+
+    c1, c2 = st.columns(2)
+    pal = ["#16a34a", "#0ea5e9", "#f59e0b", "#8b5cf6", "#ef4444"]
+    pay = df.groupby("payment_method", as_index=False)["total"].sum()
+    c1.markdown("<div class='rp-card'><h4>💳 حسب طريقة الدفع</h4>" + _donut_html(
+        [(str(r["payment_method"] or "غير محدد"), r["total"], pal[i % len(pal)]) for i, r in pay.iterrows()], "المبيعات") + "</div>",
+        unsafe_allow_html=True)
+    top = (df.groupby("item", as_index=False).agg(q=("qty", "sum"), t=("total", "sum")).sort_values("t", ascending=False).head(8))
+    c2.markdown("<div class='rp-card'><h4>🏆 الأصناف الأكثر مبيعاً</h4>" + _hbars_html(
+        [(f"{r['item']} ({int(r['q'])} قطعة)", r["t"]) for _, r in top.iterrows()], "#f97316") + "</div>", unsafe_allow_html=True)
 
     st.markdown("#### الفواتير")
     st.dataframe(
@@ -1331,12 +1345,6 @@ def show_history():
         use_container_width=True, hide_index=True,
         column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")},
     )
-
-    st.markdown("#### الأصناف الأكثر مبيعاً")
-    top = (df.groupby("item", as_index=False).agg(الكمية=("qty", "sum"), الإجمالي=("total", "sum"))
-             .sort_values("الكمية", ascending=False).rename(columns={"item": "الصنف"}))
-    st.dataframe(top, use_container_width=True, hide_index=True,
-                 column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
 
     st.markdown("#### إعادة طباعة فاتورة")
     sel = st.selectbox("اختر رقم الفاتورة", invoices["receipt_no"].tolist())
@@ -1467,17 +1475,37 @@ def show_purchases():
                     st.success(f"تم حفظ الشراء: {money(qty * unit_price)}")
                     st.rerun()
 
-    d_from, d_to = date_range_picker("pur", -1)
+    a, b = period_picker("pur", 2)
+    if b < a:
+        st.warning("تاريخ البداية أكبر من تاريخ النهاية.")
+        return
+    d_from, d_to = str(a), str(b)
     df = q_df("""SELECT id, date, supplier, item, qty, unit, unit_price, total, payment_method, notes, user
                  FROM purchases WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC""", (d_from, d_to))
-    m1, m2, m3 = st.columns(3)
-    m1.metric("إجمالي المشتريات", money(df["total"].sum() if not df.empty else 0))
-    m2.metric("عدد الفواتير", len(df))
-    m3.metric("آجل (دين للموردين)", money(df.loc[df["payment_method"].str.startswith("آجل"), "total"].sum() if not df.empty else 0))
-
     if df.empty:
         st.info("لا توجد مشتريات في هذه الفترة.")
         return
+    total = float(df["total"].sum())
+    credit = float(df.loc[df["payment_method"].str.startswith("آجل"), "total"].sum())
+    sup = df[df["supplier"].astype(str).str.strip() != ""].groupby("supplier")["total"].sum().sort_values(ascending=False)
+    prev_t = _prev_sum("SELECT COALESCE(SUM(total),0) FROM purchases WHERE date BETWEEN ? AND ?", a, b)
+    kpi_cards([
+        ("🛒 إجمالي المشتريات", money(total), _delta_html(total, prev_t, good_up=False), REP_COLORS["pur"]),
+        ("🧾 عدد الفواتير", f"{len(df)}", "<div class='d flat'>&nbsp;</div>", "#0ea5e9"),
+        ("⏳ آجل (دين للموردين)", money(credit), f"<div class='d {'down' if credit else 'flat'}'>{'مطلوب سداده' if credit else 'لا يوجد دين'}</div>", "#ef4444"),
+        ("🏭 أكبر مورد", html.escape(str(sup.index[0])) if len(sup) else "—", f"<div class='d flat'>{money(sup.iloc[0])}</div>" if len(sup) else "<div class='d flat'>&nbsp;</div>", "#8b5cf6"),
+    ])
+    daily_bar_card("📊 المشتريات يومياً", df, "date", "total", d_from, d_to, REP_COLORS["pur"])
+    c_a, c_b = st.columns(2)
+    pal = ["#f97316", "#8b5cf6", "#0ea5e9", "#16a34a", "#ef4444", "#f59e0b", "#14b8a6"]
+    sup_items = [(str(k), v, pal[i % len(pal)]) for i, (k, v) in enumerate(sup.head(6).items())]
+    rest = float(sup.iloc[6:].sum()) if len(sup) > 6 else 0.0
+    if rest:
+        sup_items.append(("موردين آخرين", rest, "#94a3b8"))
+    c_a.markdown("<div class='rp-card'><h4>🏭 حسب المورد</h4>" + _donut_html(sup_items, "المشتريات") + "</div>", unsafe_allow_html=True)
+    it = df.groupby("item", as_index=False)["total"].sum().sort_values("total", ascending=False).head(8)
+    c_b.markdown("<div class='rp-card'><h4>📦 أكثر الأصناف شراءً</h4>" + _hbars_html(list(zip(it["item"], it["total"])), "#f97316") + "</div>", unsafe_allow_html=True)
+    st.markdown("#### سجل المشتريات")
     st.dataframe(
         df.rename(columns={"id": "#", "date": "التاريخ", "supplier": "المورد", "item": "الصنف", "qty": "الكمية",
                            "unit": "الوحدة", "unit_price": "سعر الوحدة", "total": "الإجمالي",
@@ -1485,20 +1513,6 @@ def show_purchases():
         use_container_width=True, hide_index=True,
         column_config={"سعر الوحدة": st.column_config.NumberColumn(format="%.3f"),
                        "الإجمالي": st.column_config.NumberColumn(format="%.3f")})
-    c_a, c_b = st.columns(2)
-    with c_a:
-        st.markdown("**حسب المورد**")
-        st.dataframe(df.groupby("supplier", as_index=False)["total"].sum().sort_values("total", ascending=False)
-                     .rename(columns={"supplier": "المورد", "total": "الإجمالي"}),
-                     use_container_width=True, hide_index=True,
-                     column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
-    with c_b:
-        st.markdown("**حسب الصنف**")
-        st.dataframe(df.groupby(["item", "unit"], as_index=False).agg(qty=("qty", "sum"), total=("total", "sum"))
-                     .sort_values("total", ascending=False)
-                     .rename(columns={"item": "الصنف", "unit": "الوحدة", "qty": "الكمية", "total": "الإجمالي"}),
-                     use_container_width=True, hide_index=True,
-                     column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
     delete_row_widget("purchases", df, "pur", "item")
 
 
@@ -1523,25 +1537,37 @@ def show_expenses():
                     st.success(f"تم حفظ المصروف: {money(amount)}")
                     st.rerun()
 
-    d_from, d_to = date_range_picker("exp", -1)
+    a, b = period_picker("exp", 2)
+    if b < a:
+        st.warning("تاريخ البداية أكبر من تاريخ النهاية.")
+        return
+    d_from, d_to = str(a), str(b)
     df = q_df("""SELECT id, date, category, description, amount, payment_method, user
                  FROM expenses WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC""", (d_from, d_to))
-    st.metric("إجمالي المصروفات", money(df["amount"].sum() if not df.empty else 0))
     if df.empty:
         st.info("لا توجد مصروفات في هذه الفترة.")
         return
-    c_a, c_b = st.columns([2, 1])
-    with c_a:
-        st.dataframe(df.rename(columns={"id": "#", "date": "التاريخ", "category": "البند", "description": "الوصف",
-                                        "amount": "المبلغ", "payment_method": "الدفع", "user": "المستخدم"}),
-                     use_container_width=True, hide_index=True,
-                     column_config={"المبلغ": st.column_config.NumberColumn(format="%.3f")})
-    with c_b:
-        st.markdown("**حسب البند**")
-        st.dataframe(df.groupby("category", as_index=False)["amount"].sum().sort_values("amount", ascending=False)
-                     .rename(columns={"category": "البند", "amount": "الإجمالي"}),
-                     use_container_width=True, hide_index=True,
-                     column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
+    total = float(df["amount"].sum())
+    cats = df.groupby("category")["amount"].sum().sort_values(ascending=False)
+    prev_t = _prev_sum("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date BETWEEN ? AND ?", a, b)
+    n_days = (b - a).days + 1
+    kpi_cards([
+        ("💸 إجمالي المصروفات", money(total), _delta_html(total, prev_t, good_up=False), REP_COLORS["exp"]),
+        ("🧾 عدد المصروفات", f"{len(df)}", "<div class='d flat'>&nbsp;</div>", "#0ea5e9"),
+        ("📆 متوسط يومي", money(total / n_days), "<div class='d flat'>&nbsp;</div>", "#f59e0b"),
+        ("🔝 أكبر بند", html.escape(str(cats.index[0])), f"<div class='d flat'>{money(cats.iloc[0])}</div>", "#8b5cf6"),
+    ])
+    daily_bar_card("📊 المصروفات يومياً", df, "date", "amount", d_from, d_to, REP_COLORS["exp"])
+    c_a, c_b = st.columns(2)
+    pal = ["#ef4444", "#f97316", "#f59e0b", "#8b5cf6", "#0ea5e9", "#14b8a6", "#64748b"]
+    c_a.markdown("<div class='rp-card'><h4>🥧 حسب البند</h4>" + _donut_html(
+        [(str(k), v, pal[i % len(pal)]) for i, (k, v) in enumerate(cats.items())], "المصروفات") + "</div>", unsafe_allow_html=True)
+    c_b.markdown("<div class='rp-card'><h4>📋 ترتيب البنود</h4>" + _hbars_html(list(cats.items()), "#ef4444") + "</div>", unsafe_allow_html=True)
+    st.markdown("#### سجل المصروفات")
+    st.dataframe(df.rename(columns={"id": "#", "date": "التاريخ", "category": "البند", "description": "الوصف",
+                                    "amount": "المبلغ", "payment_method": "الدفع", "user": "المستخدم"}),
+                 use_container_width=True, hide_index=True,
+                 column_config={"المبلغ": st.column_config.NumberColumn(format="%.3f")})
     delete_row_widget("expenses", df, "exp", "description")
 
 
@@ -1560,6 +1586,19 @@ def month_end(month: str) -> str:
 
 def show_staff():
     st.markdown("<div class='page-title'>👥 الموظفين والرواتب والسلف</div>", unsafe_allow_html=True)
+    st.markdown(REPORTS_CSS, unsafe_allow_html=True)
+    _now = datetime.now()
+    _e = q_df("SELECT COUNT(*) AS n, COALESCE(SUM(base_salary),0) AS s FROM employees WHERE active=1")
+    _adv = outstanding_advances(_now.strftime("%Y-%m-%d"))
+    _paid = q_df("SELECT COALESCE(SUM(net),0) AS t, COUNT(*) AS c FROM payroll WHERE month=?", (_now.strftime("%Y-%m"),))
+    _n_emp = int(_e.iloc[0]["n"])
+    kpi_cards([
+        ("👥 الموظفين على رأس العمل", f"{_n_emp}", "<div class='d flat'>&nbsp;</div>", "#0ea5e9"),
+        ("💼 إجمالي الرواتب الأساسية", money(_e.iloc[0]["s"]), "<div class='d flat'>شهرياً</div>", "#8b5cf6"),
+        ("🤝 سلف غير مخصومة", money(_adv["adv"].sum() if not _adv.empty else 0), "<div class='d flat'>تُخصم من الراتب</div>", "#f59e0b"),
+        ("✅ رواتب هذا الشهر المدفوعة", money(_paid.iloc[0]["t"]),
+         f"<div class='d flat'>{int(_paid.iloc[0]['c'])} من {_n_emp} موظف</div>", "#16a34a"),
+    ])
     t_emp, t_adv, t_pay = st.tabs(["الموظفين", "السلف", "الرواتب"])
 
     # ----- الموظفين -----
@@ -1742,52 +1781,368 @@ def show_staff():
 
 
 # ---------- التقارير ----------
+# ---------- التقارير ----------
+REP_COLORS = {"sales": "#16a34a", "pur": "#f97316", "exp": "#ef4444", "sal": "#8b5cf6", "adv": "#0ea5e9", "net": "#0f172a"}
+
+REPORTS_CSS = """
+<style>
+[class*="st-key-"][class*="period_box"] [data-testid="stRadioGroup"] { display: grid !important; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+[class*="st-key-"][class*="period_box"] .stElementContainer { width: 100% !important; }
+[class*="st-key-"][class*="period_box"] label[data-testid="stRadioOption"] { display: flex !important; width: 100%; justify-content: center; margin: 0 !important;
+    border-radius: 10px; padding: 8px 0; background: #fff; border: 1px solid #e5e7eb; }
+[class*="st-key-"][class*="period_box"] label[data-testid="stRadioOption"] > div > div:first-child { display: none; }
+[class*="st-key-"][class*="period_box"] label[data-testid="stRadioOption"] > div { width: 100%; display: flex; justify-content: center; margin: 0 !important; }
+[class*="st-key-"][class*="period_box"] label[data-testid="stRadioOption"] p { font-weight: 800 !important; font-size: 14px !important; margin: 0 !important; text-align: center; }
+[class*="st-key-"][class*="period_box"] label[data-testid="stRadioOption"][data-selected="true"] { background: #0f172a; border-color: #0f172a; }
+[class*="st-key-"][class*="period_box"] label[data-testid="stRadioOption"][data-selected="true"] p { color: #fff !important; }
+.rp-hero { border-radius: 18px; padding: 20px 24px; color: #fff; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin: 6px 0 14px; }
+.rp-hero.up { background: linear-gradient(135deg, #15803d, #22c55e); }
+.rp-hero.down { background: linear-gradient(135deg, #b91c1c, #f87171); }
+.rp-hero .t { font-size: 15px; font-weight: 700; opacity: .92; }
+.rp-hero .v { font-size: 40px; font-weight: 900; line-height: 1.15; }
+.rp-hero .s { font-size: 13px; opacity: .9; margin-top: 2px; }
+.rp-chip { background: rgba(255,255,255,.2); border-radius: 999px; padding: 6px 14px; font-weight: 800; font-size: 14px; white-space: nowrap; }
+.rp-kpis { display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr); gap: 12px; margin-bottom: 14px; }
+@media (max-width: 900px) { .rp-kpis { grid-template-columns: repeat(2, 1fr); } .rp-hero .v { font-size: 30px; } }
+.rp-kpi { background: #fff; border: 1px solid #eceef1; border-radius: 14px; padding: 14px 16px; border-top: 4px solid var(--c, #94a3b8); }
+.rp-kpi .l { color: #6b7280; font-size: 13px; font-weight: 700; }
+.rp-kpi .n { color: #111827; font-size: 22px; font-weight: 900; margin-top: 4px; }
+.rp-kpi .d { font-size: 12px; font-weight: 800; margin-top: 2px; }
+.rp-kpi .d.up { color: #16a34a; } .rp-kpi .d.down { color: #dc2626; } .rp-kpi .d.flat { color: #9ca3af; }
+.rp-card { background: #fff; border: 1px solid #eceef1; border-radius: 16px; padding: 16px 18px; margin-bottom: 14px; }
+.rp-card h4 { margin: 0 0 10px; font-size: 16px; font-weight: 900; color: #111827; }
+.rp-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; font-weight: 700; color: #374151; margin-bottom: 6px; }
+.rp-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-left: 6px; vertical-align: -1px; }
+.rp-donut { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.rp-donut svg { width: 170px; height: 170px; flex: none; }
+.rp-donut .lg { flex: 1; min-width: 150px; }
+.rp-donut .row { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; padding: 5px 0; border-bottom: 1px dashed #eef0f3; }
+.rp-donut .row i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-left: 7px; }
+.rp-donut .row b { white-space: nowrap; }
+.rp-hbar { margin: 9px 0; }
+.rp-hbar .top { display: flex; justify-content: space-between; font-size: 13.5px; font-weight: 700; color: #1f2937; margin-bottom: 4px; gap: 8px; }
+.rp-hbar .track { background: #f1f5f9; border-radius: 8px; height: 11px; overflow: hidden; }
+.rp-hbar .fill { height: 100%; border-radius: 8px; }
+.rp-hours { display: flex; align-items: flex-end; gap: 4px; height: 130px; direction: ltr; }
+.rp-hours .c { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 10px; color: #6b7280; }
+.rp-hours .b { width: 100%; border-radius: 5px 5px 0 0; background: #f59e0b; min-height: 2px; }
+.rp-note { color: #6b7280; font-size: 12.5px; margin: 4px 0 12px; }
+</style>
+"""
+
+
+def _fmt_short(v: float) -> str:
+    v = float(v)
+    return f"{v:.0f}" if abs(v) >= 100 else (f"{v:.1f}" if abs(v) >= 10 else f"{v:.2f}")
+
+
+def _delta_html(cur: float, prev: float, good_up: bool = True) -> str:
+    if not prev:
+        return "<div class='d flat'>— لا توجد فترة سابقة للمقارنة</div>" if not cur else "<div class='d flat'>جديد</div>"
+    pct = (cur - prev) / abs(prev) * 100
+    if abs(pct) < 0.05:
+        return "<div class='d flat'>● ثابت عن الفترة السابقة</div>"
+    up = pct > 0
+    good = up if good_up else not up
+    arrow = "▲" if up else "▼"
+    return f"<div class='d {'up' if good else 'down'}'>{arrow} {abs(pct):.1f}% عن الفترة السابقة</div>"
+
+
+def _svg_daily(labels, sales_v, cost_v, net_v) -> str:
+    n = len(labels)
+    W, H, pl, pr, pt, pb = 1100, 290, 10, 56, 14, 30
+    hi = max(max(sales_v), max(cost_v), max(net_v), 0.001)
+    lo = min(0.0, min(net_v))
+    rng = max(hi - lo, 0.001)
+    raw = rng / 4
+    mag = 10 ** math.floor(math.log10(raw))
+    step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+    lo = math.floor(lo / step) * step
+    hi = math.ceil(hi / step) * step
+    ticks = [lo + step * k for k in range(int(round((hi - lo) / step)) + 1)]
+    ph = H - pt - pb
+
+    def y(v):
+        return pt + ph * (1 - (v - lo) / (hi - lo))
+
+    slot = (W - pl - pr) / n
+    bw = max(3.0, min(26.0, slot * 0.34))
+    parts = [f"<svg viewBox='0 0 {W} {H}' style='width:100%;height:auto;direction:ltr' xmlns='http://www.w3.org/2000/svg'>"]
+    for v in ticks:
+        yy = y(v)
+        parts.append(f"<line x1='{pl}' x2='{W - pr + 4}' y1='{yy:.1f}' y2='{yy:.1f}' stroke='#eef0f3' stroke-width='1'/>")
+        parts.append(f"<text x='{W - pr + 8}' y='{yy + 4:.1f}' font-size='13' fill='#9ca3af'>{_fmt_short(v)}</text>")
+    y0 = y(0)
+    parts.append(f"<line x1='{pl}' x2='{W - pr + 4}' y1='{y0:.1f}' y2='{y0:.1f}' stroke='#cbd5e1' stroke-width='1.2'/>")
+    every = max(1, -(-n // 10))
+    pts = []
+    for i in range(n):
+        cx = W - pr - slot * (i + 0.5)
+        for off, val, col, nm in ((bw * 0.55, sales_v[i], REP_COLORS["sales"], "المبيعات"), (-bw * 0.55, cost_v[i], REP_COLORS["exp"], "التكاليف")):
+            top = y(val)
+            hh = max(0.0, y0 - top)
+            if hh > 0:
+                parts.append(f"<rect x='{cx + off - bw / 2:.1f}' y='{top:.1f}' width='{bw:.1f}' height='{hh:.1f}' rx='3' fill='{col}'>"
+                             f"<title>{html.escape(labels[i])} · {nm}: {val:.3f}</title></rect>")
+        pts.append((cx, y(net_v[i]), net_v[i]))
+        if i % every == 0:
+            parts.append(f"<text x='{cx:.1f}' y='{H - 9}' font-size='13' fill='#6b7280' text-anchor='middle'>{html.escape(labels[i])}</text>")
+    if n > 1:
+        parts.append("<polyline fill='none' stroke='#0f172a' stroke-width='2.4' stroke-linejoin='round' points='"
+                     + " ".join(f"{x:.1f},{yy:.1f}" for x, yy, _ in pts) + "'/>")
+    for x, yy, v in pts:
+        parts.append(f"<circle cx='{x:.1f}' cy='{yy:.1f}' r='3.6' fill='#fff' stroke='#0f172a' stroke-width='2'><title>الصافي: {v:.3f}</title></circle>")
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _donut_html(items, center_title: str) -> str:
+    items = [(n, float(v), c) for n, v, c in items if v and v > 0]
+    total = sum(v for _, v, _ in items)
+    if total <= 0:
+        return "<div class='rp-note'>لا توجد بيانات في هذه الفترة.</div>"
+    segs, cum = [], 0.0
+    for n, v, c in items:
+        pct = v / total * 100
+        segs.append(f"<circle cx='21' cy='21' r='15.9155' fill='none' stroke='{c}' stroke-width='6.5' "
+                    f"stroke-dasharray='{pct:.3f} {100 - pct:.3f}' stroke-dashoffset='{25 - cum:.3f}'><title>{html.escape(n)}: {v:.3f}</title></circle>")
+        cum += pct
+    svg = ("<svg viewBox='0 0 42 42'><circle cx='21' cy='21' r='15.9155' fill='none' stroke='#f1f5f9' stroke-width='6.5'/>"
+           + "".join(segs)
+           + f"<text x='21' y='19.5' text-anchor='middle' font-size='3.4' fill='#6b7280' font-weight='700'>{html.escape(center_title)}</text>"
+           + f"<text x='21' y='25' text-anchor='middle' font-size='4.6' fill='#111827' font-weight='900'>{total:.3f}</text></svg>")
+    rows = "".join(f"<div class='row'><span><i style='background:{c}'></i>{html.escape(n)}</span><b>{v:.3f} <small style='color:#9ca3af'>({v / total * 100:.0f}%)</small></b></div>"
+                   for n, v, c in items)
+    return f"<div class='rp-donut'>{svg}<div class='lg'>{rows}</div></div>"
+
+
+def _hbars_html(rows, color: str, suffix: str = " د.ك") -> str:
+    rows = [(str(n), float(v)) for n, v in rows if v and float(v) > 0]
+    if not rows:
+        return "<div class='rp-note'>لا توجد بيانات في هذه الفترة.</div>"
+    mx = max(v for _, v in rows)
+    return "".join(f"<div class='rp-hbar'><div class='top'><span>{html.escape(n)}</span><span>{v:.3f}{suffix}</span></div>"
+                   f"<div class='track'><div class='fill' style='width:{max(2.0, v / mx * 100):.1f}%;background:{color}'></div></div></div>"
+                   for n, v in rows)
+
+
+def period_picker(key: str, default_idx: int = 2):
+    """شريط اختيار الفترة (اليوم / 7 أيام / الشهر / الشهر الماضي / مخصص). يرجع (من، إلى) كتواريخ."""
+    st.markdown(REPORTS_CSS, unsafe_allow_html=True)
+    today = datetime.now().date()
+    with st.container(key=f"{key}_period_box"):
+        period = st.radio("الفترة", ["اليوم", "آخر 7 أيام", "هذا الشهر", "الشهر الماضي", "تاريخ مخصص"],
+                          index=default_idx, horizontal=True, key=f"{key}_period", label_visibility="collapsed")
+    if period == "اليوم":
+        return today, today
+    if period == "آخر 7 أيام":
+        return today - pd.Timedelta(days=6), today
+    if period == "هذا الشهر":
+        return today.replace(day=1), today
+    if period == "الشهر الماضي":
+        b = today.replace(day=1) - pd.Timedelta(days=1)
+        return b.replace(day=1), b
+    d_from, d_to = date_range_picker(key, -1)
+    return pd.Timestamp(d_from).date(), pd.Timestamp(d_to).date()
+
+
+def prev_range(a, b):
+    n = (b - a).days + 1
+    p_to = a - pd.Timedelta(days=1)
+    return str(p_to - pd.Timedelta(days=n - 1)), str(p_to)
+
+
+def kpi_cards(items):
+    """items: [(العنوان، النص، html المقارنة، اللون)]"""
+    st.markdown(f"<div class='rp-kpis' style='--cols:{min(len(items), 5) if len(items) <= 5 else 4}'>" + "".join(
+        f"<div class='rp-kpi' style='--c:{c}'><div class='l'>{l}</div><div class='n'>{v}</div>{d}</div>" for l, v, d, c in items) + "</div>",
+        unsafe_allow_html=True)
+
+
+def _svg_single(labels, values, color: str, title: str = "") -> str:
+    n = len(labels)
+    W, H, pl, pr, pt, pb = 1100, 250, 10, 56, 14, 30
+    hi = max(max(values), 0.001)
+    raw = hi / 4
+    mag = 10 ** math.floor(math.log10(raw))
+    step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+    hi = math.ceil(hi / step) * step
+    ph = H - pt - pb
+    y = lambda v: pt + ph * (1 - v / hi)
+    slot = (W - pl - pr) / n
+    bw = max(4.0, min(34.0, slot * 0.6))
+    out = [f"<svg viewBox='0 0 {W} {H}' style='width:100%;height:auto;direction:ltr' xmlns='http://www.w3.org/2000/svg'>"]
+    for k in range(int(round(hi / step)) + 1):
+        v = step * k
+        out.append(f"<line x1='{pl}' x2='{W - pr + 4}' y1='{y(v):.1f}' y2='{y(v):.1f}' stroke='#eef0f3'/>"
+                   f"<text x='{W - pr + 8}' y='{y(v) + 4:.1f}' font-size='13' fill='#9ca3af'>{_fmt_short(v)}</text>")
+    every = max(1, -(-n // 10))
+    for i in range(n):
+        cx = W - pr - slot * (i + 0.5)
+        if values[i] > 0:
+            out.append(f"<rect x='{cx - bw / 2:.1f}' y='{y(values[i]):.1f}' width='{bw:.1f}' height='{y(0) - y(values[i]):.1f}' rx='4' fill='{color}'>"
+                       f"<title>{html.escape(labels[i])}: {values[i]:.3f}</title></rect>")
+        if i % every == 0:
+            out.append(f"<text x='{cx:.1f}' y='{H - 9}' font-size='13' fill='#6b7280' text-anchor='middle'>{html.escape(labels[i])}</text>")
+    out.append("</svg>")
+    return "".join(out)
+
+
+def daily_bar_card(title: str, df: pd.DataFrame, date_col: str, val_col: str, d_from, d_to, color: str):
+    """رسم أعمدة يومي (أو أسبوعي للفترات الطويلة) لعمود قيمة واحد."""
+    days = pd.DataFrame({"d": pd.date_range(d_from, d_to).strftime("%Y-%m-%d")})
+    g = df.groupby(date_col)[val_col].sum() if not df.empty else pd.Series(dtype=float)
+    days["v"] = days["d"].map(g).fillna(0.0)
+    if len(days) > 62:
+        days["bucket"] = pd.to_datetime(days["d"]).dt.to_period("W-SAT").apply(lambda p: str(p.start_time.date()))
+        days = days.groupby("bucket", as_index=False)["v"].sum().rename(columns={"bucket": "d"})
+        title += " (أسبوعياً)"
+    if len(days) < 2:
+        return
+    labels = [f"{x[8:10]}/{x[5:7]}" for x in days["d"]]
+    st.markdown(f"<div class='rp-card'><h4>{title}</h4>{_svg_single(labels, days['v'].tolist(), color)}</div>", unsafe_allow_html=True)
+
+
+def _prev_sum(sql: str, a, b) -> float:
+    pf, pt_ = prev_range(a, b)
+    return float(q_df(sql, (pf, pt_)).iloc[0, 0] or 0)
+
+
+def _period_totals(d1: str, d2: str) -> dict:
+    one = lambda sql: float(q_df(sql, (d1, d2)).iloc[0, 0] or 0)
+    t = {
+        "sales": one("SELECT COALESCE(SUM(total),0) FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?"),
+        "pur": one("SELECT COALESCE(SUM(total),0) FROM purchases WHERE date BETWEEN ? AND ?"),
+        "exp": one("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date BETWEEN ? AND ?"),
+        "sal": one("SELECT COALESCE(SUM(net),0) FROM payroll WHERE paid_date BETWEEN ? AND ?"),
+        "adv": one("SELECT COALESCE(SUM(amount),0) FROM advances WHERE date BETWEEN ? AND ? AND notes NOT LIKE 'باقي سلف مرحّل%'"),
+    }
+    t["costs"] = t["pur"] + t["exp"] + t["sal"] + t["adv"]
+    t["profit"] = t["sales"] - t["costs"]
+    return t
+
+
 def show_reports():
     st.markdown("<div class='page-title'>📈 التقارير والأرباح</div>", unsafe_allow_html=True)
-    d_from, d_to = date_range_picker("rep", -1)
+    a, b = period_picker("rep", 2)
+    if b < a:
+        st.warning("تاريخ البداية أكبر من تاريخ النهاية.")
+        return
+    d_from, d_to = str(a), str(b)
+    n_days = (b - a).days + 1
+    p_to = a - pd.Timedelta(days=1)
+    p_from = p_to - pd.Timedelta(days=n_days - 1)
+
+    cur = _period_totals(d_from, d_to)
+    prev = _period_totals(str(p_from), str(p_to))
+    inv = q_df("SELECT COUNT(DISTINCT receipt_no) AS c FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?", (d_from, d_to)).iloc[0, 0]
+    inv = int(inv or 0)
+    inv_prev = int(q_df("SELECT COUNT(DISTINCT receipt_no) AS c FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?",
+                        (str(p_from), str(p_to))).iloc[0, 0] or 0)
+
+    if cur["sales"] == 0 and cur["costs"] == 0:
+        st.info("لا توجد حركة في هذه الفترة.")
+        return
+
+    # ----- البطاقة الرئيسية: صافي الربح -----
+    profit = cur["profit"]
+    margin = (profit / cur["sales"] * 100) if cur["sales"] else 0.0
+    cls = "up" if profit >= 0 else "down"
+    chip = ""
+    if prev["profit"]:
+        pct = (profit - prev["profit"]) / abs(prev["profit"]) * 100
+        chip = f"<div class='rp-chip'>{'▲' if pct >= 0 else '▼'} {abs(pct):.0f}% عن الفترة السابقة</div>"
+    st.markdown(
+        f"<div class='rp-hero {cls}'><div><div class='t'>{'✅ صافي الربح' if profit >= 0 else '⚠️ صافي الخسارة'} · {d_from} → {d_to}</div>"
+        f"<div class='v'>{money(profit)}</div>"
+        f"<div class='s'>هامش الربح {margin:.1f}% من المبيعات</div></div>{chip}</div>",
+        unsafe_allow_html=True)
+
+    # ----- بطاقات المؤشرات -----
+    avg_inv = cur["sales"] / inv if inv else 0.0
+    avg_prev = prev["sales"] / inv_prev if inv_prev else 0.0
+    kp = [
+        ("💰 المبيعات", money(cur["sales"]), _delta_html(cur["sales"], prev["sales"]), REP_COLORS["sales"]),
+        ("🧾 عدد الفواتير", f"{inv}", _delta_html(inv, inv_prev), "#0ea5e9"),
+        ("🛍️ متوسط الفاتورة", money(avg_inv), _delta_html(avg_inv, avg_prev), "#14b8a6"),
+        ("🛒 المشتريات", money(cur["pur"]), _delta_html(cur["pur"], prev["pur"], good_up=False), REP_COLORS["pur"]),
+        ("💸 المصروفات", money(cur["exp"]), _delta_html(cur["exp"], prev["exp"], good_up=False), REP_COLORS["exp"]),
+        ("👥 الرواتب", money(cur["sal"]), _delta_html(cur["sal"], prev["sal"], good_up=False), REP_COLORS["sal"]),
+        ("🤝 السلف", money(cur["adv"]), _delta_html(cur["adv"], prev["adv"], good_up=False), REP_COLORS["adv"]),
+        ("📦 إجمالي التكاليف", money(cur["costs"]), _delta_html(cur["costs"], prev["costs"], good_up=False), "#64748b"),
+    ]
+    kpi_cards(kp)
+
+    # ----- الرسم اليومي -----
     sales = q_df("SELECT substr(date,1,10) AS d, total FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?", (d_from, d_to))
     pur = q_df("SELECT date AS d, total FROM purchases WHERE date BETWEEN ? AND ?", (d_from, d_to))
     exp = q_df("SELECT date AS d, amount AS total FROM expenses WHERE date BETWEEN ? AND ?", (d_from, d_to))
     sal = q_df("SELECT paid_date AS d, net AS total FROM payroll WHERE paid_date BETWEEN ? AND ?", (d_from, d_to))
-    adv = q_df("SELECT date AS d, amount AS total FROM advances WHERE date BETWEEN ? AND ? AND notes NOT LIKE 'باقي سلف مرحّل%'",
-               (d_from, d_to))
-
-    s, p, e, w, a = (float(x["total"].sum()) for x in (sales, pur, exp, sal, adv))
-    profit = s - p - e - w - a
-
-    r1 = st.columns(3)
-    r1[0].metric("💰 المبيعات", money(s))
-    r1[1].metric("🛒 المشتريات", money(p))
-    r1[2].metric("💸 المصروفات", money(e))
-    r2 = st.columns(3)
-    r2[0].metric("👥 الرواتب المدفوعة", money(w))
-    r2[1].metric("🤝 السلف المصروفة", money(a))
-    r2[2].metric("✅ صافي الربح" if profit >= 0 else "⚠️ صافي الخسارة", money(profit))
-    st.caption("صافي الربح = المبيعات − المشتريات − المصروفات − الرواتب المدفوعة − السلف المصروفة (حساب نقدي: كل فلس طلع من الدرج).")
-
+    adv = q_df("SELECT date AS d, amount AS total FROM advances WHERE date BETWEEN ? AND ? AND notes NOT LIKE 'باقي سلف مرحّل%'", (d_from, d_to))
     days = pd.DataFrame({"d": pd.date_range(d_from, d_to).strftime("%Y-%m-%d")})
     for name, df in (("المبيعات", sales), ("المشتريات", pur), ("المصروفات", exp), ("الرواتب والسلف", pd.concat([sal, adv]))):
         g = df.groupby("d")["total"].sum() if not df.empty else pd.Series(dtype=float)
         days[name] = days["d"].map(g).fillna(0.0)
-    days["الصافي"] = days["المبيعات"] - days["المشتريات"] - days["المصروفات"] - days["الرواتب والسلف"]
-    days = days[days[["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف"]].abs().sum(axis=1) > 0]
-    if days.empty:
-        st.info("لا توجد حركة في هذه الفترة.")
-        return
+    days["التكاليف"] = days["المشتريات"] + days["المصروفات"] + days["الرواتب والسلف"]
+    days["الصافي"] = days["المبيعات"] - days["التكاليف"]
 
-    st.markdown("#### يومياً")
-    st.bar_chart(days.set_index("d")[["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف"]], stack=False)
-    st.dataframe(days.rename(columns={"d": "اليوم"}).iloc[::-1], use_container_width=True, hide_index=True,
-                 column_config={c: st.column_config.NumberColumn(format="%.3f")
-                                for c in ["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف", "الصافي"]})
+    chart = days.copy()
+    weekly = len(chart) > 62
+    if weekly:
+        chart["bucket"] = pd.to_datetime(chart["d"]).dt.to_period("W-SAT").apply(lambda p: str(p.start_time.date()))
+        chart = chart.groupby("bucket", as_index=False)[["المبيعات", "التكاليف", "الصافي"]].sum().rename(columns={"bucket": "d"})
+    labels = [f"{x[8:10]}/{x[5:7]}" for x in chart["d"]]
+    st.markdown(
+        "<div class='rp-card'><h4>📊 المبيعات مقابل التكاليف" + (" (أسبوعياً)" if weekly else " يومياً") + "</h4>"
+        "<div class='rp-legend'><span><i style='background:#16a34a'></i>المبيعات</span><span><i style='background:#ef4444'></i>التكاليف (مشتريات + مصروفات + رواتب + سلف)</span>"
+        "<span><i style='background:#0f172a'></i>الصافي</span></div>"
+        + _svg_daily(labels, chart["المبيعات"].tolist(), chart["التكاليف"].tolist(), chart["الصافي"].tolist()) + "</div>",
+        unsafe_allow_html=True)
 
-    pay = q_df("""SELECT payment_method, SUM(total) AS total FROM sales
-                  WHERE substr(date,1,10) BETWEEN ? AND ? GROUP BY payment_method""", (d_from, d_to))
-    if not pay.empty:
-        st.markdown("#### المبيعات حسب طريقة الدفع")
-        st.dataframe(pay.rename(columns={"payment_method": "طريقة الدفع", "total": "الإجمالي"}),
+    # ----- توزيع التكاليف + طرق الدفع -----
+    c1, c2 = st.columns(2)
+    cost_items = [("المشتريات", cur["pur"], REP_COLORS["pur"]), ("المصروفات", cur["exp"], REP_COLORS["exp"]),
+                  ("الرواتب", cur["sal"], REP_COLORS["sal"]), ("السلف", cur["adv"], REP_COLORS["adv"])]
+    c1.markdown("<div class='rp-card'><h4>🥧 أين راحت الفلوس؟</h4>" + _donut_html(cost_items, "التكاليف") + "</div>", unsafe_allow_html=True)
+    pay = q_df("SELECT payment_method, SUM(total) AS total FROM sales WHERE substr(date,1,10) BETWEEN ? AND ? GROUP BY payment_method", (d_from, d_to))
+    pal = ["#16a34a", "#0ea5e9", "#f59e0b", "#8b5cf6", "#ef4444"]
+    pay_items = [(str(r["payment_method"] or "غير محدد"), r["total"], pal[i % len(pal)]) for i, r in pay.iterrows()]
+    c2.markdown("<div class='rp-card'><h4>💳 المبيعات حسب طريقة الدفع</h4>" + _donut_html(pay_items, "المبيعات") + "</div>", unsafe_allow_html=True)
+
+    # ----- أكثر الأصناف + المصروفات حسب البند -----
+    c3, c4 = st.columns(2)
+    top = q_df("""SELECT item, SUM(qty) AS q, SUM(total) AS t FROM sales
+                  WHERE substr(date,1,10) BETWEEN ? AND ? GROUP BY item ORDER BY t DESC LIMIT 8""", (d_from, d_to))
+    c3.markdown("<div class='rp-card'><h4>🏆 أكثر الأصناف مبيعاً</h4>"
+                + _hbars_html([(f"{r['item']} ({int(r['q'])} قطعة)", r["t"]) for _, r in top.iterrows()], "#f97316") + "</div>",
+                unsafe_allow_html=True)
+    cats = q_df("SELECT category, SUM(amount) AS t FROM expenses WHERE date BETWEEN ? AND ? GROUP BY category ORDER BY t DESC", (d_from, d_to))
+    c4.markdown("<div class='rp-card'><h4>💸 المصروفات حسب البند</h4>"
+                + _hbars_html([(r["category"], r["t"]) for _, r in cats.iterrows()], "#ef4444") + "</div>", unsafe_allow_html=True)
+
+    # ----- ساعات الذروة -----
+    hrs = q_df("SELECT substr(date,12,2) AS h, SUM(total) AS t FROM sales WHERE substr(date,1,10) BETWEEN ? AND ? GROUP BY substr(date,12,2)", (d_from, d_to))
+    if not hrs.empty:
+        hv = {int(r["h"]): float(r["t"]) for _, r in hrs.iterrows() if str(r["h"]).strip().isdigit()}
+        if hv:
+            lo_h, hi_h = min(hv), max(hv)
+            mx = max(hv.values()) or 1
+            cols = "".join(
+                f"<div class='c' title='{h}:00 → {hv.get(h, 0):.3f}'><div class='b' style='height:{hv.get(h, 0) / mx * 100:.0f}%;"
+                f"{'background:#ea580c' if hv.get(h, 0) == mx else ''}'></div><span>{h}</span></div>" for h in range(lo_h, hi_h + 1))
+            peak = max(hv, key=hv.get)
+            st.markdown(f"<div class='rp-card'><h4>⏰ المبيعات حسب ساعات اليوم</h4><div class='rp-hours'>{cols}</div>"
+                        f"<div class='rp-note'>أعلى ساعة مبيعات: الساعة {peak}:00 ({hv[peak]:.3f} د.ك)</div></div>", unsafe_allow_html=True)
+
+    # ----- الجدول اليومي -----
+    with st.expander("📋 الجدول اليومي التفصيلي"):
+        t = days[days[["المبيعات", "التكاليف"]].abs().sum(axis=1) > 0].rename(columns={"d": "اليوم"}).iloc[::-1]
+        st.dataframe(t[["اليوم", "المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف", "الصافي"]],
                      use_container_width=True, hide_index=True,
-                     column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
+                     column_config={c: st.column_config.NumberColumn(format="%.3f")
+                                    for c in ["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف", "الصافي"]})
+    st.markdown("<div class='rp-note'>صافي الربح = المبيعات − المشتريات − المصروفات − الرواتب المدفوعة − السلف المصروفة "
+                "(حساب نقدي: كل فلس طلع من الدرج). المقارنة بفترة سابقة بنفس عدد الأيام.</div>", unsafe_allow_html=True)
 
 
 # ---------- النسخة الاحتياطية ----------
