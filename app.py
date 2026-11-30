@@ -13,13 +13,19 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS لتكبير الخطوط وعكس الاتجاه
+# كود CSS لتكبير الخطوط، عكس الاتجاه، وتكبير التبويبات
 st.markdown("""
     <style>
         .block-container {padding-top: 2rem; padding-bottom: 1rem;}
         [data-testid="stSidebar"] {width: 220px !important;}
-        [data-testid="stDataFrame"] {direction: rtl;}
         
+        /* تكبير خط التبويبات (المشلتت، اللحوم...) */
+        button[data-baseweb="tab"] {
+            font-size: 20px !important;
+            font-weight: bold !important;
+            padding: 10px 20px !important;
+        }
+
         /* تكبير الأزرار وتخليها شكل كروت أبيض */
         div.stButton > button {
             height: 100px !important;
@@ -168,8 +174,12 @@ def show_sales():
     col_menu, col_cart = st.columns([3, 1])
     
     with col_menu:
-        tabs = st.tabs(list(menu_data.keys()))
-        for i, (category, items) in enumerate(menu_data.items()):
+        # عكس ترتيب التبويبات عشان تبدأ من اليمين
+        reversed_categories = list(reversed(list(menu_data.keys())))
+        tabs = st.tabs(reversed_categories)
+        
+        for i, category in enumerate(reversed_categories):
+            items = menu_data[category]
             with tabs[i]:
                 cols = st.columns(3)
                 reversed_cols = list(reversed(cols)) 
@@ -188,79 +198,37 @@ def show_sales():
         if not st.session_state['cart']:
             st.info("السلة فارغة.")
         else:
-            df_cart = pd.DataFrame(st.session_state['cart'])
-            df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
-            df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
+            # عرض السلة صنف صنف مع زرار حذف
+            for idx, item in enumerate(st.session_state['cart']):
+                c1, c2, c3 = st.columns([2, 2, 1])
+                with c1:
+                    st.write(f"**{item['item']}**")
+                with c2:
+                    st.write(f"{item['price']:.3f} د.ك")
+                with c3:
+                    if st.button("❌", key=f"del_{idx}"):
+                        st.session_state['cart'].pop(idx)
+                        st.rerun()
             
-            st.dataframe(df_grouped[['item', 'qty', 'total']], use_container_width=True, hide_index=True)
-            
-            total_bill = df_grouped['total'].sum()
+            st.write("---")
+            total_bill = sum(item['price'] * item['qty'] for item in st.session_state['cart'])
             st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
             
-            if st.button("🗑️ إلغاء الفاتورة", use_container_width=True):
-                st.session_state['cart'] = []
-                st.rerun()
-
-            if st.button("✅ حفظ الفاتورة", use_container_width=True, type="primary"):
+            # زرار الحفظ الكبير
+            if st.button("✅ تأكيد وحفظ الفاتورة", use_container_width=True, type="primary"):
                 conn = sqlite3.connect('restaurant.db')
                 c = conn.cursor()
-                for _, row in df_grouped.iterrows():
+                for item in st.session_state['cart']:
                     c.execute("INSERT INTO sales (date, item, price, qty, total, user) VALUES (?, ?, ?, ?, ?, ?)",
-                              (datetime.now().strftime("%Y-%m-%d %H:%M"), row['item'], row['price'], row['qty'], row['total'], st.session_state['username']))
+                              (datetime.now().strftime("%Y-%m-%d %H:%M"), item['item'], item['price'], item['qty'], item['price'] * item['qty'], st.session_state['username']))
                 conn.commit()
                 conn.close()
                 
                 st.success("تم الحفظ!")
                 st.session_state['cart'] = [] 
                 st.rerun()
-
-# ==========================================
-# 7. الشاشة الرئيسية وإدارة الصلاحيات
-# ==========================================
-def show_main_app():
-    role = st.session_state['role']
-    
-    with st.sidebar:
-        st.markdown(f"### {st.session_state['username']} 👋")
-        st.markdown(f"**{role}**")
-        st.write("---")
-        
-        if role == "مدير":
-            page = st.radio("انتقل إلى:", ["المبيعات", "المشتريات", "المصروفات", "الرواتب", "التقارير"])
-        elif role == "كاشير":
-            page = st.radio("انتقل إلى:", ["المبيعات"])
-        elif role == "محاسب":
-            page = st.radio("انتقل إلى:", ["المشتريات", "المصروفات", "الرواتب", "التقارير"])
-        else:
-            page = "الرئيسية"
             
-        st.write("---")
-        if st.button("🚪 خروج", use_container_width=True):
-            st.session_state.clear()
-            st.rerun()
-
-    if page == "المبيعات":
-        show_sales()
-    elif page == "المشتريات":
-        st.title("📦 المشتريات")
-        st.info("سيتم إضافة شاشة المشتريات هنا قريباً.")
-    elif page == "المصروفات":
-        st.title("💸 المصروفات")
-        st.info("سيتم إضافة شاشة المصروفات هنا قريباً.")
-    elif page == "الرواتب":
-        st.title("👨‍🍳 الرواتب")
-        st.info("سيتم إضافة شاشة الرواتب هنا قريباً.")
-    elif page == "التقارير":
-        st.title("📊 التقارير")
-        st.info("سيتم إضافة شاشة التقارير هنا قريباً.")
-
-# ==========================================
-# 8. إدارة حالة التطبيق
-# ==========================================
-if 'logged_in' not in st.session_state:
-    st.session_state['logged_in'] = False
-
-if st.session_state['logged_in']:
-    show_main_app()
-else:
-    show_login_page()
+            # زرار إلغاء الفاتورة كلها
+            if st.button("🗑️ إلغاء الفاتورة بالكامل", use_container_width=True):
+                st.session_state['cart'] = []
+                st.rerun()
