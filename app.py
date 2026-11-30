@@ -178,7 +178,7 @@ def _database_url():
 
 
 DATABASE_URL = _database_url()
-USE_PG = bool(DATABASE_URL)
+USE_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
 ALL_TABLES = ["users", "sales", "purchases", "expenses", "employees", "advances", "payroll"]
 
@@ -447,7 +447,14 @@ def _init_db_once(key):
 
 
 if USE_PG:
-    _init_db_once(DATABASE_URL)   # على Supabase: نجهّز الجداول مرة واحدة بس
+    try:
+        _init_db_once(DATABASE_URL)   # على Supabase: نجهّز الجداول مرة واحدة بس
+    except Exception as _e:
+        st.error("⚠️ البرنامج مش قادر يتصل بقاعدة بيانات Supabase. راجع سطر DATABASE_URL في Secrets "
+                 "(الباسورد، وعلامة : قبله وعلامة @ بعده).")
+        st.caption(f"تفاصيل: {type(_e).__name__}: {str(_e).splitlines()[0] if str(_e) else ''}"
+                   .replace(DATABASE_URL, "***"))
+        st.stop()
 else:
     init_db()
 
