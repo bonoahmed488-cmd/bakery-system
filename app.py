@@ -13,7 +13,7 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS: تصميم القائمة الجانبية + تصميم أزرار الأصناف فقط
+# كود CSS: تصميم القائمة الجانبية + تصميم أزرار الأصناف
 st.markdown("""
     <style>
         /* إجبار الاتجاه من اليمين لليسار */
@@ -24,7 +24,7 @@ st.markdown("""
         
         .block-container {padding-top: 2rem; padding-bottom: 1rem; padding-left: 1rem; padding-right: 1rem;}
         
-        /* تصغير القائمة الجانبية جداً عشان نسيب مساحة */
+        /* تصغير القائمة الجانبية */
         [data-testid="stSidebar"] {
             width: 200px !important; 
             min-width: 200px !important;
@@ -32,12 +32,10 @@ st.markdown("""
             background-color: #f8f9fa;
         }
         
-        /* تصغير الكلام اللي جوه القائمة الجانبية */
         [data-testid="stSidebar"] * {
             font-size: 14px !important;
         }
         
-        /* تصغير أزرار القائمة الجانبية */
         [data-testid="stSidebar"] div.stButton > button {
             height: 40px !important;
             font-size: 14px !important;
@@ -48,14 +46,14 @@ st.markdown("""
             border: 1px solid #d1d5db !important;
         }
 
-        /* تكبير خط التبويبات (المشلتت، اللحوم...) */
+        /* تكبير خط التبويبات */
         button[data-baseweb="tab"] {
             font-size: 20px !important;
             font-weight: bold !important;
             padding: 10px 15px !important;
         }
 
-        /* تصميم أزرار الأصناف (الكروت) في الشاشة الرئيسية فقط */
+        /* تصميم أزرار الأصناف (الكروت) */
         div[data-testid="stHorizontalBlock"] div.stButton > button {
             height: 110px !important;
             width: 100% !important;
@@ -64,6 +62,7 @@ st.markdown("""
             border: 2px solid #e5e7eb !important;
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
             transition: all 0.2s !important;
+            white-space: normal !important; /* مهم جداً عشان الكلام ميتقطعش */
         }
         
         div[data-testid="stHorizontalBlock"] div.stButton > button:hover {
@@ -71,7 +70,6 @@ st.markdown("""
             background-color: #fef2f2 !important;
         }
         
-        /* تنسيق النص جوه أزرار الأصناف */
         div[data-testid="stHorizontalBlock"] div.stButton > button p {
             font-size: 20px !important; 
             font-weight: bold !important;
@@ -85,19 +83,26 @@ st.markdown("""
             color: #d32f2f !important; 
         }
 
-        /* تصليح شكل زرار الإلغاء عشان الكلام ميتقطعش */
-        div.stButton > button {
-            white-space: normal !important;
-            height: auto !important;
-            min-height: 50px !important;
-            font-size: 14px !important;
-        }
-
         /* تنسيق الجدول */
         [data-testid="stTable"], [data-testid="stDataFrame"] {
             direction: rtl !important;
             text-align: right !important;
             width: 100% !important;
+        }
+        
+        /* تنسيق خاص جداً لأزرار الإلغاء عشان الكلام ميتقطعش */
+        div.element-container div.stButton > button {
+            white-space: normal !important;
+            height: auto !important;
+            min-height: 40px !important;
+            font-size: 14px !important;
+            border: 1px solid #ff4b4b !important;
+            color: #ff4b4b !important;
+            background-color: white !important;
+        }
+        div.element-container div.stButton > button:hover {
+            background-color: #ff4b4b !important;
+            color: white !important;
         }
     </style>
 """, unsafe_allow_html=True)
@@ -250,14 +255,13 @@ def show_sales():
             
             # أزرار إلغاء الأصناف
             st.write("**لإلغاء صنف، اضغط عليه:**")
-            del_cols = st.columns(2)
+            
+            # عرض زرار إلغاء واحد لكل صنف موجود في السلة
             for i, item in enumerate(st.session_state['cart']):
-                col_idx = i % 2
-                with del_cols[col_idx]:
-                    # النص هنا واضح ومش هيتقطع
-                    if st.button(f"إلغاء {item['item']}", key=f"cancel_{i}_{item['item']}", use_container_width=True):
-                        st.session_state['cart'].pop(i)
-                        st.rerun()
+                # عرض الكلمة كاملة ومن غير ما تتقطع
+                if st.button(f"إلغاء صنف: {item['item']}", key=f"cancel_{i}_{item['item']}", use_container_width=True):
+                    st.session_state['cart'].pop(i)
+                    st.rerun()
             
             st.write("---")
             
