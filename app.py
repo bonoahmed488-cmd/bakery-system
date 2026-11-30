@@ -20,44 +20,22 @@ st.markdown("""
         html, body, [class*="css"] {
             direction: rtl;
             text-align: right;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
         }
         
-        .block-container {padding-top: 2rem; padding-bottom: 1rem; padding-left: 1rem; padding-right: 1rem;}
-        
-        /* تصغير القائمة الجانبية عشان منخليش فيها فراغات */
-        [data-testid="stSidebar"] {
-            width: 220px !important; 
-            min-width: 220px !important;
-            direction: rtl;
-            background-color: #f8f9fa;
-        }
-        
-        /* تصغير الكلام اللي جوه القائمة الجانبية */
-        [data-testid="stSidebar"] * {
-            font-size: 14px !important;
-        }
-        
-        /* تصغير أزرار القائمة الجانبية */
-        [data-testid="stSidebar"] div.stButton > button {
-            height: 40px !important;
-            font-size: 14px !important;
-            padding: 5px !important;
-            border-radius: 8px !important;
-            box-shadow: none !important;
-            background-color: transparent !important;
-            border: 1px solid #d1d5db !important;
-        }
+        .block-container {padding-top: 1rem; padding-bottom: 1rem;}
 
         /* تكبير خط التبويبات (المشلتت، اللحوم...) */
         button[data-baseweb="tab"] {
-            font-size: 20px !important;
-            font-weight: bold !important;
-            padding: 10px 15px !important;
+            font-size: 22px !important;
+            font-weight: 900 !important;
+            padding: 15px 25px !important;
+            color: #1f2937 !important;
         }
 
         /* تصميم أزرار الأصناف (الكروت البيضاء) */
         div[data-testid="stHorizontalBlock"] div.stButton > button {
-            height: 110px !important;
+            height: 120px !important;
             width: 100% !important;
             border-radius: 12px !important;
             background-color: #ffffff !important;
@@ -140,13 +118,6 @@ def login_user(username, password):
 # 5. صفحة تسجيل الدخول
 # ==========================================
 def show_login_page():
-    st.markdown("""
-        <style>
-            [data-testid="stSidebar"] {display: none;}
-            .stApp { background-color: #f4f4f9; }
-        </style>
-    """, unsafe_allow_html=True)
-
     st.markdown("<h1 style='text-align: center; color: #d32f2f;'>🥐 فطاير جمعية العدان التركي</h1>", unsafe_allow_html=True)
     st.markdown("<h4 style='text-align: center;'>نظام إدارة المبيعات والمحاسبة</h4>", unsafe_allow_html=True)
     st.write("---")
@@ -208,6 +179,17 @@ def show_sales():
         }
     }
     
+    # الشريط العلوي (اسم الكاشير + خروج)
+    col_user, col_logout = st.columns([8, 1])
+    with col_user:
+        st.markdown(f"### مرحباً، {st.session_state['username']} 👋")
+    with col_logout:
+        if st.button("🚪 خروج"):
+            st.session_state.clear()
+            st.rerun()
+    
+    st.write("---")
+    
     col_menu, col_cart = st.columns([3, 1])
     
     with col_menu:
@@ -231,22 +213,30 @@ def show_sales():
         if not st.session_state['cart']:
             st.info("السلة فارغة.")
         else:
-            # عرض السلة صنف صنف مع علامة حذف صغيرة (❌) جنبه
-            for idx, item in enumerate(st.session_state['cart']):
-                col_item, col_qty, col_del = st.columns([3, 1, 1])
-                with col_item:
-                    st.write(f"**{item['item']}**")
-                with col_qty:
-                    st.write(f"{item['qty']} × {item['price']:.3f}")
+            # عرض السلة في جدول
+            df_cart = pd.DataFrame(st.session_state['cart'])
+            df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
+            df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
+            
+            # عرض الجدول
+            st.table(df_grouped[['item', 'qty', 'total']])
+            
+            total_bill = df_grouped['total'].sum()
+            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
+            
+            # أزرار الحذف (سلة المهملات الصغيرة)
+            st.write("**لحذف صنف، اضغط على السلة 🗑️:**")
+            for i, item in enumerate(st.session_state['cart']):
+                col_name, col_del = st.columns([4, 1])
+                with col_name:
+                    st.write(f"{item['item']}")
                 with col_del:
-                    # علامة الحذف الصغيرة
-                    if st.button("❌", key=f"del_{idx}"):
-                        st.session_state['cart'].pop(idx)
+                    # سلة المهملات الصغيرة (🗑️)
+                    if st.button("🗑️", key=f"del_{i}"):
+                        st.session_state['cart'].pop(i)
                         st.rerun()
             
             st.write("---")
-            total_bill = sum(item['price'] * item['qty'] for item in st.session_state['cart'])
-            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
             
             if st.button("✅ تأكيد وحفظ الفاتورة", use_container_width=True, type="primary"):
                 conn = sqlite3.connect('restaurant.db')
@@ -266,44 +256,10 @@ def show_sales():
                 st.rerun()
 
 # ==========================================
-# 7. الشاشة الرئيسية وإدارة الصلاحيات
+# 7. الشاشة الرئيسية
 # ==========================================
 def show_main_app():
-    role = st.session_state['role']
-    
-    with st.sidebar:
-        st.markdown(f"### {st.session_state['username']} 👋")
-        st.markdown(f"**{role}**")
-        st.write("---")
-        
-        if role == "مدير":
-            page = st.radio("انتقل إلى:", ["المبيعات", "المشتريات", "المصروفات", "الرواتب", "التقارير"])
-        elif role == "كاشير":
-            page = st.radio("انتقل إلى:", ["المبيعات"])
-        elif role == "محاسب":
-            page = st.radio("انتقل إلى:", ["المشتريات", "المصروفات", "الرواتب", "التقارير"])
-        else:
-            page = "الرئيسية"
-            
-        st.write("---")
-        if st.button("🚪 خروج", use_container_width=True):
-            st.session_state.clear()
-            st.rerun()
-
-    if page == "المبيعات":
-        show_sales()
-    elif page == "المشتريات":
-        st.title("📦 المشتريات")
-        st.info("سيتم إضافة شاشة المشتريات هنا قريباً.")
-    elif page == "المصروفات":
-        st.title("💸 المصروفات")
-        st.info("سيتم إضافة شاشة المصروفات هنا قريباً.")
-    elif page == "الرواتب":
-        st.title("👨‍🍳 الرواتب")
-        st.info("سيتم إضافة شاشة الرواتب هنا قريباً.")
-    elif page == "التقارير":
-        st.title("📊 التقارير")
-        st.info("سيتم إضافة شاشة التقارير هنا قريباً.")
+    show_sales()
 
 # ==========================================
 # 8. إدارة حالة التطبيق
