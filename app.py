@@ -13,7 +13,7 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS: تصميم القائمة الجانبية + تصميم أزرار الأصناف
+# كود CSS لضبط الشكل النهائي
 st.markdown("""
     <style>
         /* إجبار الاتجاه من اليمين لليسار */
@@ -24,18 +24,20 @@ st.markdown("""
         
         .block-container {padding-top: 2rem; padding-bottom: 1rem; padding-left: 1rem; padding-right: 1rem;}
         
-        /* تصغير القائمة الجانبية */
+        /* تصغير القائمة الجانبية عشان منخليش فيها فراغات */
         [data-testid="stSidebar"] {
-            width: 200px !important; 
-            min-width: 200px !important;
+            width: 220px !important; 
+            min-width: 220px !important;
             direction: rtl;
             background-color: #f8f9fa;
         }
         
+        /* تصغير الكلام اللي جوه القائمة الجانبية */
         [data-testid="stSidebar"] * {
             font-size: 14px !important;
         }
         
+        /* تصغير أزرار القائمة الجانبية */
         [data-testid="stSidebar"] div.stButton > button {
             height: 40px !important;
             font-size: 14px !important;
@@ -46,14 +48,14 @@ st.markdown("""
             border: 1px solid #d1d5db !important;
         }
 
-        /* تكبير خط التبويبات */
+        /* تكبير خط التبويبات (المشلتت، اللحوم...) */
         button[data-baseweb="tab"] {
             font-size: 20px !important;
             font-weight: bold !important;
             padding: 10px 15px !important;
         }
 
-        /* تصميم أزرار الأصناف (الكروت) */
+        /* تصميم أزرار الأصناف (الكروت البيضاء) */
         div[data-testid="stHorizontalBlock"] div.stButton > button {
             height: 110px !important;
             width: 100% !important;
@@ -62,7 +64,7 @@ st.markdown("""
             border: 2px solid #e5e7eb !important;
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
             transition: all 0.2s !important;
-            white-space: normal !important; /* مهم جداً عشان الكلام ميتقطعش */
+            white-space: normal !important;
         }
         
         div[data-testid="stHorizontalBlock"] div.stButton > button:hover {
@@ -70,6 +72,7 @@ st.markdown("""
             background-color: #fef2f2 !important;
         }
         
+        /* تنسيق النص جوه أزرار الأصناف */
         div[data-testid="stHorizontalBlock"] div.stButton > button p {
             font-size: 20px !important; 
             font-weight: bold !important;
@@ -88,21 +91,6 @@ st.markdown("""
             direction: rtl !important;
             text-align: right !important;
             width: 100% !important;
-        }
-        
-        /* تنسيق خاص جداً لأزرار الإلغاء عشان الكلام ميتقطعش */
-        div.element-container div.stButton > button {
-            white-space: normal !important;
-            height: auto !important;
-            min-height: 40px !important;
-            font-size: 14px !important;
-            border: 1px solid #ff4b4b !important;
-            color: #ff4b4b !important;
-            background-color: white !important;
-        }
-        div.element-container div.stButton > button:hover {
-            background-color: #ff4b4b !important;
-            color: white !important;
         }
     </style>
 """, unsafe_allow_html=True)
@@ -243,27 +231,22 @@ def show_sales():
         if not st.session_state['cart']:
             st.info("السلة فارغة.")
         else:
-            # عرض السلة في جدول
-            df_cart = pd.DataFrame(st.session_state['cart'])
-            df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
-            df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
-            
-            st.table(df_grouped[['item', 'qty', 'total']])
-            
-            total_bill = df_grouped['total'].sum()
-            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
-            
-            # أزرار إلغاء الأصناف
-            st.write("**لإلغاء صنف، اضغط عليه:**")
-            
-            # عرض زرار إلغاء واحد لكل صنف موجود في السلة
-            for i, item in enumerate(st.session_state['cart']):
-                # عرض الكلمة كاملة ومن غير ما تتقطع
-                if st.button(f"إلغاء صنف: {item['item']}", key=f"cancel_{i}_{item['item']}", use_container_width=True):
-                    st.session_state['cart'].pop(i)
-                    st.rerun()
+            # عرض السلة صنف صنف مع علامة حذف صغيرة (❌) جنبه
+            for idx, item in enumerate(st.session_state['cart']):
+                col_item, col_qty, col_del = st.columns([3, 1, 1])
+                with col_item:
+                    st.write(f"**{item['item']}**")
+                with col_qty:
+                    st.write(f"{item['qty']} × {item['price']:.3f}")
+                with col_del:
+                    # علامة الحذف الصغيرة
+                    if st.button("❌", key=f"del_{idx}"):
+                        st.session_state['cart'].pop(idx)
+                        st.rerun()
             
             st.write("---")
+            total_bill = sum(item['price'] * item['qty'] for item in st.session_state['cart'])
+            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
             
             if st.button("✅ تأكيد وحفظ الفاتورة", use_container_width=True, type="primary"):
                 conn = sqlite3.connect('restaurant.db')
