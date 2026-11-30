@@ -2,15 +2,16 @@ import streamlit as st
 import pandas as pd
 import sqlite3
 import hashlib
-from datetime import datetime, date
+from datetime import datetime
 
 # ==========================================
-# 1. إعدادات الصفحة الأساسية
+# 1. إعدادات الصفحة
 # ==========================================
 st.set_page_config(
-    page_title="فطاير جمعية العدان التركي",
+    page_title="كاشير - فطاير جمعية العدان التركي",
     page_icon="🥐",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="collapsed"
 )
 
 st.markdown("""
@@ -19,69 +20,133 @@ st.markdown("""
             direction: rtl;
             text-align: right;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f8f9fa;
         }
 
-        /* تكبير خط التبويبات */
+        /* شريط علوي للكاشير */
+        .pos-header {
+            background: linear-gradient(90deg, #b71c1c 0%, #d32f2f 100%);
+            color: #ffffff;
+            padding: 14px 22px;
+            border-radius: 14px;
+            margin-bottom: 16px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 4px 12px rgba(183, 28, 28, 0.18);
+        }
+
+        .pos-header h2 {
+            margin: 0;
+            font-size: 24px;
+            font-weight: 800;
+            color: #ffffff;
+        }
+
+        .pos-badge {
+            background-color: rgba(255, 255, 255, 0.16);
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-size: 14px;
+            font-weight: 700;
+        }
+
+        /* تنسيق التبويبات */
         button[data-baseweb="tab"] {
-            font-size: 20px !important;
-            font-weight: bold !important;
-            padding: 10px 15px !important;
+            font-size: 18px !important;
+            font-weight: 800 !important;
+            padding: 10px 18px !important;
         }
 
-        /* شكل كروت الأصناف الاحترافي */
+        /* كروت الأصناف */
         div.stButton > button {
-            min-height: 100px !important;
+            min-height: 86px !important;
             width: 100% !important;
             border-radius: 14px !important;
             background-color: #ffffff !important;
             border: 1.5px solid #e5e7eb !important;
-            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.06) !important;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
             white-space: pre-wrap !important;
-            padding: 14px 12px !important;
-            transition: all 0.2s ease !important;
+            padding: 12px 10px !important;
+            transition: all 0.15s ease-in-out !important;
         }
 
         div.stButton > button:hover {
             border-color: #d32f2f !important;
-            background-color: #fffafa !important;
-            transform: translateY(-2px);
+            background-color: #fff5f5 !important;
+            transform: translateY(-1px);
         }
 
         div.stButton > button p {
-            font-size: 18px !important;
+            font-size: 16px !important;
             font-weight: 800 !important;
-            color: #1f2937 !important;
+            color: #111827 !important;
             margin: 0 !important;
-            line-height: 1.3;
+            line-height: 1.4 !important;
         }
-        
-        /* تصميم المربع الخاص بالفاتورة */
+
+        /* أزرار التحكم الصغيرة داخل السلة */
+        .qty-btn div.stButton > button {
+            min-height: 36px !important;
+            padding: 4px 8px !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+        }
+
+        .qty-btn div.stButton > button p {
+            font-size: 14px !important;
+        }
+
+        /* بطاقة السلة */
         div[data-testid="stVerticalBlockBorderWrapper"] {
-            border: 2px solid #d1d5db;
+            border: 1.5px solid #e5e7eb !important;
+            border-radius: 16px !important;
+            padding: 16px !important;
+            background-color: #ffffff !important;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05) !important;
+        }
+
+        .total-box {
+            background-color: #fef2f2;
+            border: 1.5px solid #fecaca;
             border-radius: 12px;
-            padding: 15px;
-            background-color: #ffffff;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            padding: 12px 14px;
+            margin: 12px 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .total-label {
+            font-size: 18px;
+            font-weight: 800;
+            color: #7f1d1d;
+        }
+
+        .total-amount {
+            font-size: 22px;
+            font-weight: 900;
+            color: #b91c1c;
         }
     </style>
 """, unsafe_allow_html=True)
 
 DB_PATH = "restaurant.db"
 
+
 def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL;")
     return conn
 
+
 # ==========================================
-# 2. تشفير كلمات المرور
+# 2. قاعدة البيانات والمصادقة
 # ==========================================
 def make_hashes(password: str) -> str:
     return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
-# ==========================================
-# 3. إعداد قاعدة البيانات
-# ==========================================
+
 def init_db():
     conn = get_connection()
     c = conn.cursor()
@@ -89,374 +154,372 @@ def init_db():
     c.execute("""CREATE TABLE IF NOT EXISTS users(
             username TEXT PRIMARY KEY, password TEXT, role TEXT)""")
 
-    c.execute("SELECT 1 FROM users WHERE username='admin'")
+    c.execute("SELECT 1 FROM users WHERE username='cashier'")
     if not c.fetchone():
-        c.execute("INSERT INTO users VALUES (?,?,?)", ("admin", make_hashes("admin123"), "مدير"))
-        c.execute("INSERT INTO users VALUES (?,?,?)", ("cashier", make_hashes("123456"), "كاشير"))
-        c.execute("INSERT INTO users VALUES (?,?,?)", ("accountant", make_hashes("123456"), "محاسب"))
+        c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("admin", make_hashes("admin123"), "مدير"))
+        c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("cashier", make_hashes("123456"), "كاشير"))
+        c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("accountant", make_hashes("123456"), "محاسب"))
 
     c.execute("""CREATE TABLE IF NOT EXISTS sales(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item TEXT, price REAL, qty INTEGER, total REAL, user TEXT)""")
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            receipt_no TEXT,
+            date TEXT,
+            item TEXT,
+            price REAL,
+            qty INTEGER,
+            total REAL,
+            payment_method TEXT,
+            user TEXT)""")
 
-    c.execute("""CREATE TABLE IF NOT EXISTS purchases(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, supplier TEXT, item TEXT, amount REAL, notes TEXT)""")
-
-    c.execute("""CREATE TABLE IF NOT EXISTS expenses(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, category TEXT, amount REAL, notes TEXT)""")
-
-    c.execute("""CREATE TABLE IF NOT EXISTS salaries(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT, employee TEXT, basic REAL, allowances REAL, deductions REAL, net REAL)""")
+    # ترقية الجدول بأمان إذا كان قديماً بدون بعض الأعمدة
+    c.execute("PRAGMA table_info(sales)")
+    existing_cols = {row[1] for row in c.fetchall()}
+    if "receipt_no" not in existing_cols:
+        c.execute("ALTER TABLE sales ADD COLUMN receipt_no TEXT DEFAULT ''")
+    if "payment_method" not in existing_cols:
+        c.execute("ALTER TABLE sales ADD COLUMN payment_method TEXT DEFAULT 'كاش'")
 
     conn.commit()
     conn.close()
 
+
 init_db()
 
-# ==========================================
-# 4. تسجيل الدخول
-# ==========================================
+
 def login_user(username: str, password: str):
     conn = get_connection()
     c = conn.cursor()
-    c.execute("SELECT role FROM users WHERE username=? AND password=?", (username.strip(), make_hashes(password)))
-    result = c.fetchone()
+    c.execute(
+        "SELECT username, role FROM users WHERE LOWER(username)=? AND password=?",
+        (username.strip().lower(), make_hashes(password))
+    )
+    row = c.fetchone()
     conn.close()
-    return result[0] if result else None
+    return row if row else None
 
-def show_login_page():
-    st.markdown("<h1 style='text-align: center; color: #d32f2f;'>🥐 فطاير جمعية العدان التركي</h1>", unsafe_allow_html=True)
-    st.markdown("<h4 style='text-align: center;'>نظام إدارة المبيعات والمحاسبة</h4>", unsafe_allow_html=True)
-    st.write("---")
 
-    _, col2, _ = st.columns([1, 2, 1])
-    with col2:
-        with st.form("login_form"):
-            username = st.text_input("👤 اسم المستخدم")
-            password = st.text_input("🔒 كلمة المرور", type="password")
-            submit = st.form_submit_button("تسجيل الدخول", use_container_width=True)
+def show_login():
+    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown("<h1 style='text-align:center; color:#b91c1c;'>🥐 فطاير جمعية العدان التركي</h1>", unsafe_allow_html=True)
+    st.markdown("<p style='text-align:center; color:#4b5563; font-size:18px;'>نقطة بيع الكاشير</p>", unsafe_allow_html=True)
 
-            if submit:
-                role = login_user(username, password)
-                if role:
-                    st.session_state["logged_in"] = True
-                    st.session_state["username"] = username.strip()
-                    st.session_state["role"] = role
-                    st.session_state["cart"] = []
-                    st.rerun()
-                else:
-                    st.error("❌ اسم المستخدم أو كلمة المرور غير صحيحة")
+    _, col_mid, _ = st.columns([1.2, 1.6, 1.2])
+    with col_mid:
+        with st.container(border=True):
+            with st.form("cashier_login_form"):
+                username = st.text_input("👤 اسم المستخدم", placeholder="مثال: cashier")
+                password = st.text_input("🔒 كلمة المرور", type="password", placeholder="••••••")
+                submitted = st.form_submit_button("دخول الكاشير", use_container_width=True, type="primary")
+
+                if submitted:
+                    auth = login_user(username, password)
+                    if auth:
+                        st.session_state["logged_in"] = True
+                        st.session_state["username"] = auth[0]
+                        st.session_state["role"] = auth[1]
+                        st.session_state["cart"] = []
+                        st.session_state["last_receipt"] = None
+                        st.rerun()
+                    else:
+                        st.error("❌ بيانات الدخول غير صحيحة")
+
 
 # ==========================================
-# 5. شاشة المبيعات (الكاشير)
+# 3. بيانات القائمة وإدارة السلة
 # ==========================================
-def add_to_cart(item_name: str, item_price: float):
-    for entry in st.session_state["cart"]:
-        if entry["item"] == item_name:
-            entry["qty"] += 1
-            entry["total"] = round(entry["qty"] * entry["price"], 3)
+MENU_DATA = {
+    "المشلتت": {
+        "مشلتت سادة": 1.500,
+        "مشلتت قشطة عسل": 1.750,
+        "مشلتت كرافت": 1.750,
+        "مشلتت لحم": 1.750,
+        "مشلتت حلوم": 1.750,
+        "مشلتت عكاوي": 1.750,
+        "مشلتت بيتزا": 1.750,
+        "مشلتت لبنة": 1.750,
+        "مشلتت نوتيلا": 1.750,
+        "مشلتت دجاج": 1.750,
+    },
+    "اللحوم": {
+        "لحم سادة طازج": 0.450,
+        "لحم دبس رمان": 0.500,
+        "نقانق سادة": 0.400,
+        "نقانق كاتشب": 0.500,
+        "دجاج مكسيكي": 0.500,
+        "همبرجر": 0.600,
+        "شاورما دجاج": 0.500,
+    },
+    "الأجبان": {
+        "جبن عكاوي": 0.450,
+        "جبن حلوم سادة": 0.450,
+        "جبن موزاريلا": 0.450,
+        "جبن كرافت": 0.450,
+        "لبنة سادة": 0.500,
+        "لبنة فلافل": 0.500,
+        "بيض سادة": 0.500,
+        "بيض نقانق": 0.600,
+    },
+    "الخضروات": {
+        "فلافل مشكل": 0.350,
+        "بطاطا مهروسة": 0.350,
+        "محمرة سادة": 0.400,
+        "زعتر سادة مفتوح": 0.250,
+        "زعتر جبن": 0.500,
+        "سبانخ سادة": 0.400,
+    },
+    "البيتزا": {
+        "بيتزا خضار": 2.000,
+        "بيتزا مرجريتا": 2.000,
+        "بيتزا لحم": 2.000,
+        "بيتزا دجاج": 2.000,
+    },
+    "الوجبات": {
+        "وجبة تشكن": 1.500,
+        "وجبة طلياني": 1.500,
+        "وجبة شح": 1.500,
+        "وجبة زعيم": 1.500,
+    },
+    "المقبلات": {
+        "شيبسي": 0.500,
+        "بطاطا مقلية": 0.750,
+    },
+    "المشروبات": {
+        "بيبسي": 0.150,
+        "سفن اب": 0.150,
+        "مياه": 0.100,
+    },
+}
+
+
+def add_item(name: str, price: float):
+    for row in st.session_state["cart"]:
+        if row["item"] == name:
+            row["qty"] += 1
             return
-    st.session_state["cart"].append({
-        "item": item_name,
-        "price": item_price,
-        "qty": 1,
-        "total": round(item_price, 3)
-    })
+    st.session_state["cart"].append({"item": name, "price": price, "qty": 1})
 
-def show_sales():
+
+def generate_receipt_no() -> str:
+    return f"INV-{datetime.now().strftime('%y%m%d-%H%M%S')}"
+
+
+def save_invoice(payment_method: str):
+    cart = st.session_state["cart"]
+    if not cart:
+        return None
+
+    receipt_no = generate_receipt_no()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cashier_name = st.session_state["username"]
+
+    conn = get_connection()
+    c = conn.cursor()
+    for row in cart:
+        line_total = round(row["price"] * row["qty"], 3)
+        c.execute(
+            """INSERT INTO sales (receipt_no, date, item, price, qty, total, payment_method, user)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (receipt_no, now_str, row["item"], row["price"], row["qty"], line_total, payment_method, cashier_name)
+        )
+    conn.commit()
+    conn.close()
+
+    total_amount = sum(round(r["price"] * r["qty"], 3) for r in cart)
+    st.session_state["last_receipt"] = {
+        "receipt_no": receipt_no,
+        "time": now_str,
+        "payment": payment_method,
+        "total": total_amount,
+        "items_count": sum(r["qty"] for r in cart),
+    }
+    st.session_state["cart"] = []
+    return receipt_no
+
+
+def get_today_summary():
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    conn = get_connection()
+    df = pd.read_sql_query(
+        "SELECT receipt_no, date, item, qty, total, payment_method FROM sales WHERE substr(date, 1, 10) = ? ORDER BY id DESC",
+        conn,
+        params=(today_str,)
+    )
+    conn.close()
+
+    total_sales = float(df["total"].sum()) if not df.empty else 0.0
+    invoices_count = int(df["receipt_no"].nunique()) if not df.empty else 0
+    return total_sales, invoices_count, df
+
+
+# ==========================================
+# 4. واجهة الكاشير الرئيسية
+# ==========================================
+def show_cashier_pos():
     if "cart" not in st.session_state:
         st.session_state["cart"] = []
+    if "last_receipt" not in st.session_state:
+        st.session_state["last_receipt"] = None
 
-    menu_data = {
-        "المشلتت": {
-            "مشلتت كرافت": 1.750, "مشلتت قشطة عسل": 1.750, "مشلتت سادة": 1.500,
-            "مشلتت عكاوي": 1.750, "مشلتت حلوم": 1.750, "مشلتت لحم": 1.750,
-            "مشلتت نوتيلا": 1.750, "مشلتت لبنة": 1.750, "مشلتت بيتزا": 1.750,
-            "مشلتت دجاج": 1.750
-        },
-        "الأجبان": {
-            "جبن عكاوي": 0.450, "جبن حلوم سادة": 0.450, "جبن موزاريلا": 0.450,
-            "جبن كرافت": 0.450, "لبنة سادة": 0.500, "لبنة فلافل": 0.500,
-            "بيض سادة": 0.500, "بيض نقانق": 0.600
-        },
-        "اللحوم": {
-            "لحم سادة طازج": 0.450, "لحم دبس رمان": 0.500, "نقانق سادة": 0.400,
-            "نقانق كاتشب": 0.500, "دجاج مكسيكي": 0.500, "همبرجر": 0.600,
-            "شاورما دجاج": 0.500
-        },
-        "الخضروات": {
-            "فلافل مشكل": 0.350, "بطاطا مهروسة": 0.350, "محمرة سادة": 0.400,
-            "زعتر سادة مفتوح": 0.250, "زعتر جبن": 0.500, "سبانخ سادة": 0.400
-        },
-        "البيتزا": {
-            "بيتزا خضار": 2.000, "بيتزا مرجريتا": 2.000, "بيتزا لحم": 2.000, "بيتزا دجاج": 2.000
-        },
-        "الوجبات": {
-            "وجبة تشكن": 1.500, "وجبة طلياني": 1.500, "وجبة شح": 1.500, "وجبة زعيم": 1.500
-        },
-        "المقبلات": {
-            "شيبسي": 0.500, "بطاطا مقلية": 0.750
-        },
-        "المشروبات": {
-            "بيبسي": 0.150, "سفن اب": 0.150, "مياه": 0.100
-        }
-    }
+    today_total, invoices_count, today_df = get_today_summary()
+    now_label = datetime.now().strftime("%Y-%m-%d | %I:%M %p")
 
-    # عمود السلة على الشمال، وعمود الأصناف على اليمين
-    col_cart, col_menu = st.columns([1.15, 2.85], gap="large")
+    st.markdown(f"""
+        <div class="pos-header">
+            <div>
+                <h2>🥐 كاشير فطاير جمعية العدان التركي</h2>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+                <span class="pos-badge">👤 {st.session_state['username']} ({st.session_state['role']})</span>
+                <span class="pos-badge">🧾 فواتير اليوم: {invoices_count}</span>
+                <span class="pos-badge">💰 مبيعات اليوم: {today_total:.3f} د.ك</span>
+                <span class="pos-badge">🕒 {now_label}</span>
+            </div>
+        </div>
+    """, unsafe_allow_html=True)
 
-    with col_cart:
-        with st.container(border=True):
-            st.markdown("## السلة 🛒")
-            cart = st.session_state["cart"]
-
-            if not cart:
-                st.info("السلة فارغة.")
-            else:
-                for idx, entry in enumerate(cart):
-                    c1, c2, c3 = st.columns([3, 1, 1])
-                    with c1:
-                        st.write(f"**{entry['item']}**")
-                        st.caption(f"{entry['price']:.3f} د.ك")
-                    with c2:
-                        st.write(f"x{entry['qty']}")
-                    with c3:
-                        if st.button("🗑️", key=f"del_{idx}"):
-                            cart.pop(idx)
-                            st.rerun()
-                    st.write("---")
-
-                total_bill = sum(entry["price"] * entry["qty"] for entry in cart)
-                st.markdown(f"### الإجمالي: {total_bill:.3f} د.ك")
-
-                if st.button("✅ تأكيد وحفظ الفاتورة", key="confirm_bill", use_container_width=True, type="primary"):
-                    conn = get_connection()
-                    c = conn.cursor()
-                    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    for entry in cart:
-                        c.execute(
-                            "INSERT INTO sales (date, item, price, qty, total, user) VALUES (?, ?, ?, ?, ?, ?)",
-                            (now_str, entry["item"], entry["price"], entry["qty"], entry["price"] * entry["qty"], st.session_state["username"])
-                        )
-                    conn.commit()
-                    conn.close()
-                    st.session_state["cart"] = []
-                    st.success("تم حفظ الفاتورة بنجاح!")
-                    st.rerun()
-
-                if st.button("إلغاء الفاتورة", key="clear_bill", use_container_width=True):
-                    st.session_state["cart"] = []
-                    st.rerun()
-
-    with col_menu:
-        tabs = st.tabs(list(menu_data.keys()))
-        for i, (_, items) in enumerate(menu_data.items()):
-            with tabs[i]:
-                cols = st.columns(3, gap="medium")
-                reversed_cols = list(reversed(cols))
-                for index, (item_name, item_price) in enumerate(items.items()):
-                    with reversed_cols[index % 3]:
-                        label = f"{item_name}\n{item_price:.3f} د.ك"
-                        if st.button(label, key=f"btn_{i}_{item_name}", use_container_width=True):
-                            add_to_cart(item_name, item_price)
-                            st.rerun()
-
-# ==========================================
-# 6. المشتريات والمصروفات والرواتب والتقارير
-# ==========================================
-def show_purchases():
-    st.title("📦 المشتريات (المواد الخام)")
-    with st.form("purchase_form", clear_on_submit=True):
-        col1, col2 = st.columns(2)
-        with col1:
-            supplier = st.text_input("اسم المورد")
-            item = st.text_input("اسم المادة")
-        with col2:
-            amount = st.number_input("المبلغ الإجمالي (د.ك)", min_value=0.000, step=0.100, format="%.3f")
-            notes = st.text_input("ملاحظات (اختياري)")
-
-        if st.form_submit_button("➕ حفظ المشتريات", use_container_width=True):
-            if not supplier.strip() or not item.strip() or amount <= 0:
-                st.warning("يرجى إدخال اسم المورد والمادة ومبلغ أكبر من الصفر.")
-            else:
-                conn = get_connection()
-                c = conn.cursor()
-                c.execute(
-                    "INSERT INTO purchases (date, supplier, item, amount, notes) VALUES (?, ?, ?, ?, ?)",
-                    (datetime.now().strftime("%Y-%m-%d"), supplier.strip(), item.strip(), amount, notes.strip())
-                )
-                conn.commit()
-                conn.close()
-                st.success("تم حفظ المشتريات بنجاح!")
-
-    st.write("---")
-    st.subheader("آخر المشتريات")
-    conn = get_connection()
-    df = pd.read_sql_query("SELECT date, supplier, item, amount, notes FROM purchases ORDER BY id DESC", conn)
-    conn.close()
-    st.dataframe(df, use_container_width=True)
-
-def show_expenses():
-    st.title("💸 المصروفات")
-    with st.form("expense_form", clear_on_submit=True):
-        col1, col2 = st.columns(2)
-        with col1:
-            category = st.selectbox("نوع المصروف", ["إيجار", "كهرباء وماء", "غاز", "صيانة", "تسويق", "أخرى"])
-        with col2:
-            amount = st.number_input("المبلغ (د.ك)", min_value=0.000, step=0.100, format="%.3f")
-            notes = st.text_input("ملاحظات (اختياري)")
-
-        if st.form_submit_button("➕ حفظ المصروف", use_container_width=True):
-            if amount <= 0:
-                st.warning("يرجى إدخال مبلغ أكبر من الصفر.")
-            else:
-                conn = get_connection()
-                c = conn.cursor()
-                c.execute(
-                    "INSERT INTO expenses (date, category, amount, notes) VALUES (?, ?, ?, ?)",
-                    (datetime.now().strftime("%Y-%m-%d"), category, amount, notes.strip())
-                )
-                conn.commit()
-                conn.close()
-                st.success("تم حفظ المصروف بنجاح!")
-
-    st.write("---")
-    st.subheader("آخر المصروفات")
-    conn = get_connection()
-    df = pd.read_sql_query("SELECT date, category, amount, notes FROM expenses ORDER BY id DESC", conn)
-    conn.close()
-    st.dataframe(df, use_container_width=True)
-
-def show_salaries():
-    st.title("👨‍🍳 الرواتب")
-    default_month = datetime.now().strftime("%Y-%m")
-    with st.form("salary_form", clear_on_submit=True):
-        col1, col2 = st.columns(2)
-        with col1:
-            month = st.text_input("الشهر", value=default_month)
-            employee = st.text_input("اسم الموظف")
-        with col2:
-            basic = st.number_input("الراتب الأساسي (د.ك)", min_value=0.000, step=10.0, format="%.3f")
-            allowances = st.number_input("البدلات (د.ك)", min_value=0.000, step=5.0, format="%.3f")
-            deductions = st.number_input("الخصومات (د.ك)", min_value=0.000, step=5.0, format="%.3f")
-
-        if st.form_submit_button("➕ حفظ الراتب", use_container_width=True):
-            net = basic + allowances - deductions
-            if not employee.strip() or net < 0:
-                st.warning("يرجى إدخال اسم الموظف والتأكد من أن صافي الراتب غير سالب.")
-            else:
-                conn = get_connection()
-                c = conn.cursor()
-                c.execute(
-                    "INSERT INTO salaries (month, employee, basic, allowances, deductions, net) VALUES (?, ?, ?, ?, ?, ?)",
-                    (month.strip(), employee.strip(), basic, allowances, deductions, net)
-                )
-                conn.commit()
-                conn.close()
-                st.success(f"تم حفظ راتب {employee} بصافي {net:.3f} د.ك")
-
-    st.write("---")
-    st.subheader("آخر الرواتب")
-    conn = get_connection()
-    df = pd.read_sql_query("SELECT month, employee, basic, allowances, deductions, net FROM salaries ORDER BY id DESC", conn)
-    conn.close()
-    st.dataframe(df, use_container_width=True)
-
-def show_reports():
-    st.title("📊 التقارير المالية")
-
-    col_d1, col_d2 = st.columns(2)
-    with col_d1:
-        start_date = st.date_input("من تاريخ", value=date.today().replace(day=1))
-    with col_d2:
-        end_date = st.date_input("إلى تاريخ", value=date.today())
-
-    s_str = start_date.strftime("%Y-%m-%d")
-    e_str = end_date.strftime("%Y-%m-%d")
-    month_prefix = start_date.strftime("%Y-%m")
-
-    conn = get_connection()
-    sales_total = pd.read_sql_query(
-        "SELECT COALESCE(SUM(total), 0) AS total FROM sales WHERE substr(date, 1, 10) BETWEEN ? AND ?",
-        conn, params=(s_str, e_str)
-    ).iloc[0]["total"]
-
-    purchases_total = pd.read_sql_query(
-        "SELECT COALESCE(SUM(amount), 0) AS total FROM purchases WHERE date BETWEEN ? AND ?",
-        conn, params=(s_str, e_str)
-    ).iloc[0]["total"]
-
-    expenses_total = pd.read_sql_query(
-        "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE date BETWEEN ? AND ?",
-        conn, params=(s_str, e_str)
-    ).iloc[0]["total"]
-
-    salaries_total = pd.read_sql_query(
-        "SELECT COALESCE(SUM(net), 0) AS total FROM salaries WHERE month = ?",
-        conn, params=(month_prefix,)
-    ).iloc[0]["total"]
-    conn.close()
-
-    profit = sales_total - (purchases_total + expenses_total + salaries_total)
-
-    col1, col2 = st.columns(2)
-    with col1:
-        st.metric("💰 إجمالي المبيعات", f"{sales_total:.3f} د.ك")
-        st.metric("💸 إجمالي المصروفات", f"{expenses_total:.3f} د.ك")
-    with col2:
-        st.metric("📦 إجمالي المشتريات", f"{purchases_total:.3f} د.ك")
-        st.metric(f"👨‍🍳 رواتب ({month_prefix})", f"{salaries_total:.3f} د.ك")
-
-    st.write("---")
-    if profit >= 0:
-        st.success(f"### صافي الربح: {profit:.3f} د.ك")
-    else:
-        st.error(f"### صافي الخسارة: {abs(profit):.3f} د.ك")
-
-# ==========================================
-# 7. الشاشة الرئيسية والتنقل
-# ==========================================
-def show_main_app():
-    role = st.session_state["role"]
-
-    with st.sidebar:
-        st.markdown(f"### مرحباً، {st.session_state['username']} 👋")
-        st.markdown(f"**الصلاحية:** {role}")
-        st.write("---")
-
-        if role == "مدير":
-            options = ["المبيعات", "المشتريات", "المصروفات", "الرواتب", "التقارير"]
-        elif role == "كاشير":
-            options = ["المبيعات"]
-        elif role == "محاسب":
-            options = ["المشتريات", "المصروفات", "الرواتب", "التقارير"]
-        else:
-            options = ["المبيعات"]
-
-        page = st.radio("انتقل إلى:", options)
-        st.write("---")
-
-        if st.button("🚪 تسجيل الخروج", use_container_width=True):
+    col_top_left, col_top_right = st.columns([3, 1])
+    with col_top_left:
+        search_query = st.text_input("🔎 بحث سريع عن صنف", placeholder="اكتب اسم الصنف مثلاً: مشلتت، لحم، زعتر، بيبسي...")
+    with col_top_right:
+        st.markdown("<br>", unsafe_allow_html=True)
+        if st.button("🚪 تسجيل الخروج", key="logout_btn", use_container_width=True):
             st.session_state.clear()
             st.rerun()
 
-    if page == "المبيعات":
-        show_sales()
-    elif page == "المشتريات":
-        show_purchases()
-    elif page == "المصروفات":
-        show_expenses()
-    elif page == "الرواتب":
-        show_salaries()
-    elif page == "التقارير":
-        show_reports()
+    if st.session_state["last_receipt"]:
+        lr = st.session_state["last_receipt"]
+        st.success(
+            f"✅ تم حفظ الفاتورة **{lr['receipt_no']}** | طريقة الدفع: **{lr['payment']}** | "
+            f"عدد القطع: **{lr['items_count']}** | الإجمالي: **{lr['total']:.3f} د.ك**"
+        )
 
-# ==========================================
-# 8. إدارة حالة التطبيق
-# ==========================================
+    col_menu, col_cart = st.columns([2.75, 1.25], gap="large")
+
+    # الجهة اليمنى: الأصناف
+    with col_menu:
+        if search_query.strip():
+            q = search_query.strip()
+            matches = []
+            for cat, items in MENU_DATA.items():
+                for name, price in items.items():
+                    if q in name or q in cat:
+                        matches.append((cat, name, price))
+
+            st.subheader(f"نتائج البحث ({len(matches)})")
+            if not matches:
+                st.info("لا توجد أصناف مطابقة للبحث.")
+            else:
+                cols = st.columns(3, gap="medium")
+                rev_cols = list(reversed(cols))
+                for idx, (cat, name, price) in enumerate(matches):
+                    with rev_cols[idx % 3]:
+                        if st.button(f"{name}\n{price:.3f} د.ك  •  {cat}", key=f"srch_{idx}_{name}", use_container_width=True):
+                            add_item(name, price)
+                            st.rerun()
+        else:
+            tabs = st.tabs(list(MENU_DATA.keys()))
+            for t_idx, (_, items) in enumerate(MENU_DATA.items()):
+                with tabs[t_idx]:
+                    cols = st.columns(3, gap="medium")
+                    rev_cols = list(reversed(cols))
+                    for i_idx, (name, price) in enumerate(items.items()):
+                        with rev_cols[i_idx % 3]:
+                            if st.button(f"{name}\n{price:.3f} د.ك", key=f"cat_{t_idx}_{i_idx}_{name}", use_container_width=True):
+                                add_item(name, price)
+                                st.rerun()
+
+    # الجهة اليسرى: الفاتورة الحالية
+    with col_cart:
+        with st.container(border=True):
+            st.markdown("### 🧾 الفاتورة الحالية")
+            cart = st.session_state["cart"]
+
+            if not cart:
+                st.info("اختر أصنافاً من القائمة لبدء الفاتورة.")
+            else:
+                delete_index = None
+                for idx, row in enumerate(cart):
+                    line_total = round(row["price"] * row["qty"], 3)
+                    c_name, c_plus, c_qty, c_minus, c_del = st.columns([3.4, 0.9, 0.9, 0.9, 0.9])
+
+                    with c_name:
+                        st.markdown(f"**{row['item']}**")
+                        st.caption(f"{row['price']:.3f} × {row['qty']} = **{line_total:.3f} د.ك**")
+
+                    st.markdown('<div class="qty-btn">', unsafe_allow_html=True)
+                    with c_plus:
+                        if st.button("+", key=f"plus_{idx}", use_container_width=True):
+                            row["qty"] += 1
+                            st.rerun()
+                    with c_qty:
+                        st.markdown(f"<div style='text-align:center; padding-top:6px; font-weight:800;'>{row['qty']}</div>", unsafe_allow_html=True)
+                    with c_minus:
+                        if st.button("-", key=f"minus_{idx}", use_container_width=True):
+                            if row["qty"] > 1:
+                                row["qty"] -= 1
+                            else:
+                                delete_index = idx
+                            st.rerun()
+                    with c_del:
+                        if st.button("✕", key=f"del_{idx}", use_container_width=True):
+                            delete_index = idx
+                    st.markdown('</div>', unsafe_allow_html=True)
+
+                    st.markdown("<hr style='margin:6px 0; border-color:#f1f5f9;'>", unsafe_allow_html=True)
+
+                if delete_index is not None:
+                    cart.pop(delete_index)
+                    st.rerun()
+
+                total_bill = sum(round(r["price"] * r["qty"], 3) for r in cart)
+                total_items = sum(r["qty"] for r in cart)
+
+                st.markdown(f"""
+                    <div class="total-box">
+                        <span class="total-label">الإجمالي ({total_items} قطعة)</span>
+                        <span class="total-amount">{total_bill:.3f} د.ك</span>
+                    </div>
+                """, unsafe_allow_html=True)
+
+                payment_method = st.radio(
+                    "طريقة الدفع",
+                    ["كاش", "كي نت (KNET)"],
+                    horizontal=True,
+                    label_visibility="collapsed"
+                )
+
+                if st.button("✅ تأكيد وحفظ الفاتورة", key="save_invoice_btn", use_container_width=True, type="primary"):
+                    save_invoice(payment_method)
+                    st.rerun()
+
+                if st.button("🗑️ تفريغ السلة", key="clear_cart_btn", use_container_width=True):
+                    st.session_state["cart"] = []
+                    st.rerun()
+
+    # سجل سريع لفواتير اليوم أسفل الصفحة
+    st.markdown("<br>", unsafe_allow_html=True)
+    with st.expander("📋 سجل مبيعات اليوم (للكاشير)", expanded=False):
+        if today_df.empty:
+            st.caption("لم يتم تسجيل فواتير اليوم بعد.")
+        else:
+            st.dataframe(
+                today_df.rename(columns={
+                    "receipt_no": "رقم الفاتورة",
+                    "date": "الوقت",
+                    "item": "الصنف",
+                    "qty": "الكمية",
+                    "total": "الإجمالي (د.ك)",
+                    "payment_method": "طريقة الدفع"
+                }),
+                use_container_width=True,
+                hide_index=True
+            )
+
+
 if "logged_in" not in st.session_state:
     st.session_state["logged_in"] = False
 
 if st.session_state["logged_in"]:
-    show_main_app()
+    show_cashier_pos()
 else:
-    show_login_page()
+    show_login()
