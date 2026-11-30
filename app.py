@@ -366,7 +366,7 @@ SCHEMA_SQL = [
     """CREATE TABLE IF NOT EXISTS purchases(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             date TEXT, supplier TEXT, item TEXT, qty REAL, unit TEXT,
-            unit_price REAL, total REAL, payment_method TEXT, notes TEXT, user TEXT)""",
+            unit_price REAL, total REAL, payment_method TEXT, notes TEXT, user TEXT, invoice_no TEXT)""",
     """CREATE TABLE IF NOT EXISTS expenses(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             date TEXT, category TEXT, description TEXT, amount REAL,
@@ -390,6 +390,8 @@ SCHEMA_SQL = [
 def create_schema(conn):
     for ddl in SCHEMA_SQL:
         conn.execute(ddl)
+    if "invoice_no" not in table_columns(conn, "purchases"):
+        conn.execute("ALTER TABLE purchases ADD COLUMN invoice_no TEXT")
 
 
 def _migrate_local_sqlite_to_pg(conn):
@@ -1400,6 +1402,26 @@ ADMIN_ROLES = ("مدير", "محاسب")
 PURCHASE_UNITS = ["كيلو", "كرتون", "كيس", "علبة", "حبة", "لتر", "ربطة"]
 EXPENSE_CATEGORIES = ["إيجار", "كهرباء وماء", "غاز", "صيانة", "تغليف وأكياس", "توصيل", "نظافة", "تسويق", "رسوم حكومية", "أخرى"]
 PAY_METHODS = ["كاش", "كي نت (KNET)", "تحويل بنكي"]
+PURCHASE_ITEM_PRESETS = {
+    "طحين": "كيس", "سكر": "كيس", "ملح": "كيس", "خميرة": "علبة", "زيت": "لتر", "سمن": "كيلو", "زبدة": "كيلو",
+    "جبنة": "كيلو", "جبنة موزاريلا": "كيلو", "لبنة": "كيلو", "لحم مفروم": "كيلو", "دجاج": "كيلو", "سجق": "كيلو",
+    "خضار": "كيلو", "زعتر": "كيلو", "سمسم": "كيلو", "نوتيلا": "علبة", "عسل": "علبة", "قشطة": "علبة", "حلاوة": "كيلو",
+    "تمر": "كيلو", "بيض": "كرتون", "لبن": "لتر", "علب تغليف": "كرتون", "أكياس": "ربطة", "ورق زبدة": "ربطة",
+    "مشروبات غازية": "كرتون", "مياه": "كرتون",
+}
+EXPENSE_PRESETS = {
+    "إيجار": ["إيجار المحل", "إيجار سكن العمال", "إيجار مخزن"],
+    "كهرباء وماء": ["فاتورة كهرباء", "فاتورة ماء", "فاتورة كهرباء وماء"],
+    "غاز": ["أسطوانة غاز", "تعبئة غاز"],
+    "صيانة": ["صيانة فرن", "صيانة ثلاجة", "صيانة معدات", "صيانة تكييف", "سباكة", "كهربائي"],
+    "تغليف وأكياس": ["علب تغليف", "أكياس", "ورق", "مناديل"],
+    "توصيل": ["بنزين", "أجرة سائق توصيل", "صيانة سيارة"],
+    "نظافة": ["مواد تنظيف", "عامل نظافة"],
+    "تسويق": ["إعلان", "طباعة منيو", "عروض"],
+    "رسوم حكومية": ["تجديد رخصة", "رسوم بلدية", "تأشيرات وإقامات", "تأمينات"],
+    "أخرى": ["بقشيش", "ضيافة", "مصروف متفرقات"],
+}
+OTHER_OPT = "✍️ غير ذلك (اكتبه)"
 
 
 def is_admin() -> bool:
@@ -1450,48 +1472,118 @@ def delete_row_widget(table: str, df: pd.DataFrame, key: str, label_col: str):
 def show_purchases():
     st.markdown("<div class='page-title'>🛒 المشتريات</div>", unsafe_allow_html=True)
 
+    if st.session_state.get("flash"):
+        st.success(st.session_state.pop("flash"))
+
+    hist = q_df("SELECT supplier, item, unit, unit_price FROM purchases ORDER BY id DESC LIMIT 800")
+    suppliers = [x for x in dict.fromkeys(hist["supplier"].astype(str).str.strip()) if x]
+    last = {}
+    for _, r in hist.iterrows():
+        last.setdefault(str(r["item"]).strip(), (r["unit"], float(r["unit_price"] or 0)))
+    for k, u in PURCHASE_ITEM_PRESETS.items():
+        last.setdefault(k, (u, 0.0))
+    item_opts = sorted(last)
+
+    cart = st.session_state.setdefault("pur_cart", [])
     with st.container(border=True):
-        st.markdown("**تسجيل فاتورة شراء**")
-        suppliers = q_df("SELECT DISTINCT supplier FROM purchases WHERE supplier<>'' ORDER BY supplier")["supplier"].tolist()
-        with st.form("purchase_form", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
-            p_date = c1.date_input("التاريخ", value=datetime.now().date())
-            supplier = c2.text_input("المورد", placeholder="مثال: مطاحن الكويت" + (f" (سابقاً: {suppliers[0]})" if suppliers else ""))
-            item = c3.text_input("الصنف", placeholder="مثال: طحين، جبن، زيت")
-            c4, c5, c6, c7 = st.columns(4)
-            qty = c4.number_input("الكمية", min_value=0.0, value=1.0, step=1.0)
-            unit = c5.selectbox("الوحدة", PURCHASE_UNITS)
-            unit_price = c6.number_input("سعر الوحدة (د.ك)", min_value=0.0, step=0.250, format="%.3f")
-            pay = c7.selectbox("طريقة الدفع", PAY_METHODS + ["آجل (دين للمورد)"])
-            notes = st.text_input("ملاحظات")
-            if st.form_submit_button("حفظ", type="primary"):
-                if not item.strip() or qty <= 0 or unit_price <= 0:
-                    st.error("اكتب الصنف والكمية والسعر.")
+        st.markdown("**🧾 فاتورة شراء جديدة**  — أضف الأصناف واحد واحد، وبعدين احفظ الفاتورة كلها")
+        c3, c2, c1 = st.columns(3)
+        p_date = c1.date_input("التاريخ", value=datetime.now().date(), key="pur_date")
+        if suppliers:
+            sup_sel = c2.selectbox("المورد", suppliers + [OTHER_OPT], key="pur_sup")
+            supplier = c2.text_input("اسم المورد الجديد", key="pur_sup_new") if sup_sel == OTHER_OPT else sup_sel
+        else:
+            supplier = c2.text_input("المورد", placeholder="مثال: مطاحن الكويت", key="pur_sup_new")
+        pay = c3.selectbox("طريقة الدفع", PAY_METHODS + ["آجل (دين للمورد)"], key="pur_pay")
+
+        st.markdown("<div style='height:6px'></div>", unsafe_allow_html=True)
+        st.markdown("**➕ إضافة صنف للفاتورة**")
+        i5, i4, i3, i2, i1 = st.columns([2.2, 1, 1, 1, 1])
+        sel = i1.selectbox("الصنف", item_opts + [OTHER_OPT], key="pur_item_sel", help="اكتب أول حروف الصنف للبحث")
+        if sel == OTHER_OPT:
+            item_name = i1.text_input("اسم الصنف الجديد", key="pur_item_new").strip()
+            def_unit, def_price = PURCHASE_UNITS[0], 0.0
+        else:
+            item_name = sel
+            def_unit, def_price = last.get(sel, (PURCHASE_UNITS[0], 0.0))
+        units = PURCHASE_UNITS if def_unit in PURCHASE_UNITS else PURCHASE_UNITS + [def_unit]
+        kk = item_name or "new"
+        qty = i2.number_input("الكمية", min_value=0.0, value=1.0, step=1.0, key=f"pur_qty_{kk}")
+        unit = i3.selectbox("الوحدة", units, index=units.index(def_unit), key=f"pur_unit_{kk}")
+        price = i4.number_input("سعر الوحدة (د.ك)", min_value=0.0, value=float(def_price), step=0.250, format="%.3f", key=f"pur_price_{kk}")
+        i5.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+        if i5.button("➕ أضف للفاتورة", key="pur_add", use_container_width=True):
+            if not item_name or qty <= 0 or price <= 0:
+                st.error("اختار الصنف واكتب الكمية والسعر.")
+            else:
+                base = st.session_state.get("pur_last_edit", cart) if cart else []
+                cart[:] = list(base) + [{"الصنف": item_name, "الكمية": float(qty), "الوحدة": unit, "سعر الوحدة": float(price)}]
+                st.session_state["pur_ver"] = st.session_state.get("pur_ver", 0) + 1
+                st.rerun()
+
+        if cart:
+            st.markdown("**📋 أصناف الفاتورة** (تقدر تعدّل الكمية والسعر، أو تمسح سطر من علامة الحذف)")
+            edited = st.data_editor(
+                pd.DataFrame(cart), key=f"pur_cart_ed_{st.session_state.get('pur_ver', 0)}", hide_index=True, num_rows="dynamic", use_container_width=True,
+                disabled=["الصنف", "الوحدة"],
+                column_config={"الكمية": st.column_config.NumberColumn(min_value=0.0, format="%.2f"),
+                               "سعر الوحدة": st.column_config.NumberColumn(min_value=0.0, format="%.3f")})
+            lines = [r for r in edited.to_dict("records") if r.get("الصنف") and float(r.get("الكمية") or 0) > 0]
+            st.session_state["pur_last_edit"] = lines
+            total = sum(float(r["الكمية"]) * float(r["سعر الوحدة"] or 0) for r in lines)
+            st.markdown(f"<div style='font-size:20px;font-weight:900;margin:6px 0'>إجمالي الفاتورة: {money(total)} "
+                        f"<span style='font-size:13px;color:#6b7280;font-weight:700'>({len(lines)} صنف)</span></div>", unsafe_allow_html=True)
+            notes = st.text_input("ملاحظات على الفاتورة", key="pur_notes")
+            s1, s2 = st.columns([3, 1])
+            if s2.button("🗑️ فاضي الفاتورة", key="pur_clear", use_container_width=True):
+                st.session_state["pur_cart"] = []
+                st.session_state["pur_ver"] = st.session_state.get("pur_ver", 0) + 1
+                st.rerun()
+            if s1.button(f"💾 حفظ الفاتورة ({money(total)})", type="primary", key="pur_save", use_container_width=True):
+                if not lines:
+                    st.error("الفاتورة فاضية.")
                 else:
-                    q_exec("""INSERT INTO purchases(date, supplier, item, qty, unit, unit_price, total, payment_method, notes, user)
-                              VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                           (str(p_date), supplier.strip(), item.strip(), qty, unit, unit_price,
-                            round(qty * unit_price, 3), pay, notes.strip(), st.session_state["username"]))
-                    st.success(f"تم حفظ الشراء: {money(qty * unit_price)}")
+                    inv_no = f"PUR-{datetime.now().strftime('%y%m%d-%H%M%S')}"
+                    conn = get_connection()
+                    try:
+                        for r in lines:
+                            q_, pr_ = float(r["الكمية"]), float(r["سعر الوحدة"] or 0)
+                            conn.execute("""INSERT INTO purchases(date, supplier, item, qty, unit, unit_price, total, payment_method, notes, user, invoice_no)
+                                            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                                         (str(p_date), (supplier or "").strip(), r["الصنف"], q_, r["الوحدة"], pr_,
+                                          round(q_ * pr_, 3), pay, (notes or "").strip(), st.session_state["username"], inv_no))
+                        conn.commit()
+                    except Exception:
+                        conn.rollback()
+                        raise
+                    finally:
+                        conn.close()
+                    st.session_state["pur_cart"] = []
+                    st.session_state["pur_ver"] = st.session_state.get("pur_ver", 0) + 1
+                    st.session_state["flash"] = f"تم حفظ فاتورة الشراء: {len(lines)} صنف بإجمالي {money(total)}"
                     st.rerun()
+        else:
+            st.caption("لسه ما أضفتش أصناف. اختار الصنف واكتب الكمية والسعر وادوس «أضف للفاتورة»، وكرر لباقي الأصناف.")
 
     a, b = period_picker("pur", 2)
     if b < a:
         st.warning("تاريخ البداية أكبر من تاريخ النهاية.")
         return
     d_from, d_to = str(a), str(b)
-    df = q_df("""SELECT id, date, supplier, item, qty, unit, unit_price, total, payment_method, notes, user
+    df = q_df("""SELECT id, date, invoice_no, supplier, item, qty, unit, unit_price, total, payment_method, notes, user
                  FROM purchases WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC""", (d_from, d_to))
     if df.empty:
         st.info("لا توجد مشتريات في هذه الفترة.")
         return
+    df["invoice_no"] = df["invoice_no"].fillna("")
+    n_inv = df["invoice_no"].where(df["invoice_no"] != "", "id" + df["id"].astype(str)).nunique()
     total = float(df["total"].sum())
     credit = float(df.loc[df["payment_method"].str.startswith("آجل"), "total"].sum())
     sup = df[df["supplier"].astype(str).str.strip() != ""].groupby("supplier")["total"].sum().sort_values(ascending=False)
     prev_t = _prev_sum("SELECT COALESCE(SUM(total),0) FROM purchases WHERE date BETWEEN ? AND ?", a, b)
     kpi_cards([
         ("🛒 إجمالي المشتريات", money(total), _delta_html(total, prev_t, good_up=False), REP_COLORS["pur"]),
-        ("🧾 عدد الفواتير", f"{len(df)}", "<div class='d flat'>&nbsp;</div>", "#0ea5e9"),
+        ("🧾 عدد الفواتير", f"{n_inv}", f"<div class='d flat'>{len(df)} سطر / صنف</div>", "#0ea5e9"),
         ("⏳ آجل (دين للموردين)", money(credit), f"<div class='d {'down' if credit else 'flat'}'>{'مطلوب سداده' if credit else 'لا يوجد دين'}</div>", "#ef4444"),
         ("🏭 أكبر مورد", html.escape(str(sup.index[0])) if len(sup) else "—", f"<div class='d flat'>{money(sup.iloc[0])}</div>" if len(sup) else "<div class='d flat'>&nbsp;</div>", "#8b5cf6"),
     ])
@@ -1507,7 +1599,7 @@ def show_purchases():
     c_b.markdown("<div class='rp-card'><h4>📦 أكثر الأصناف شراءً</h4>" + _hbars_html(list(zip(it["item"], it["total"])), "#f97316") + "</div>", unsafe_allow_html=True)
     st.markdown("#### سجل المشتريات")
     st.dataframe(
-        df.rename(columns={"id": "#", "date": "التاريخ", "supplier": "المورد", "item": "الصنف", "qty": "الكمية",
+        df.rename(columns={"id": "#", "date": "التاريخ", "invoice_no": "رقم الفاتورة", "supplier": "المورد", "item": "الصنف", "qty": "الكمية",
                            "unit": "الوحدة", "unit_price": "سعر الوحدة", "total": "الإجمالي",
                            "payment_method": "الدفع", "notes": "ملاحظات", "user": "المستخدم"}),
         use_container_width=True, hide_index=True,
@@ -1519,23 +1611,27 @@ def show_purchases():
 # ---------- المصروفات ----------
 def show_expenses():
     st.markdown("<div class='page-title'>💸 المصروفات</div>", unsafe_allow_html=True)
+    if st.session_state.get("flash"):
+        st.success(st.session_state.pop("flash"))
     with st.container(border=True):
         st.markdown("**تسجيل مصروف**")
-        with st.form("expense_form", clear_on_submit=True):
-            c1, c2, c3, c4 = st.columns(4)
-            e_date = c1.date_input("التاريخ", value=datetime.now().date())
-            cat = c2.selectbox("البند", EXPENSE_CATEGORIES)
-            amount = c3.number_input("المبلغ (د.ك)", min_value=0.0, step=0.500, format="%.3f")
-            pay = c4.selectbox("طريقة الدفع", PAY_METHODS)
-            desc = st.text_input("الوصف", placeholder="مثال: فاتورة كهرباء شهر نوفمبر")
-            if st.form_submit_button("حفظ", type="primary"):
-                if amount <= 0:
-                    st.error("اكتب المبلغ.")
-                else:
-                    q_exec("INSERT INTO expenses(date, category, description, amount, payment_method, user) VALUES (?,?,?,?,?,?)",
-                           (str(e_date), cat, desc.strip(), amount, pay, st.session_state["username"]))
-                    st.success(f"تم حفظ المصروف: {money(amount)}")
-                    st.rerun()
+        c4, c3, c2, c1 = st.columns(4)
+        e_date = c1.date_input("التاريخ", value=datetime.now().date(), key="exp_date")
+        cat = c2.selectbox("البند", EXPENSE_CATEGORIES, key="exp_cat")
+        amount = c3.number_input("المبلغ (د.ك)", min_value=0.0, step=0.500, format="%.3f", key="exp_amount")
+        pay = c4.selectbox("طريقة الدفع", PAY_METHODS, key="exp_pay")
+        old = q_df("SELECT description FROM expenses WHERE category=? AND description<>'' ORDER BY id DESC LIMIT 60", (cat,))
+        opts = list(dict.fromkeys(EXPENSE_PRESETS.get(cat, []) + [str(x).strip() for x in old["description"] if str(x).strip()]))
+        d_sel = st.selectbox("الوصف", opts + [OTHER_OPT], key=f"exp_desc_{cat}", help="اختار من القايمة أو اكتب وصف جديد")
+        desc = st.text_input("اكتب الوصف", key=f"exp_desc_new_{cat}") if d_sel == OTHER_OPT else d_sel
+        if st.button("💾 حفظ المصروف", type="primary", key="exp_save"):
+            if amount <= 0:
+                st.error("اكتب المبلغ.")
+            else:
+                q_exec("INSERT INTO expenses(date, category, description, amount, payment_method, user) VALUES (?,?,?,?,?,?)",
+                       (str(e_date), cat, (desc or "").strip(), amount, pay, st.session_state["username"]))
+                st.session_state["flash"] = f"تم حفظ المصروف: {money(amount)} ({cat})"
+                st.rerun()
 
     a, b = period_picker("exp", 2)
     if b < a:
