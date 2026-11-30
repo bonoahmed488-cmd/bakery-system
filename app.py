@@ -30,6 +30,8 @@ st.markdown("""
     .stApp, .stMarkdown, p, label, h1, h2, h3, h4 { direction: rtl; text-align: right; }
 
     [data-testid="stSidebar"], [data-testid="collapsedControl"] { display: none; }
+    /* Streamlit يحط margin سالب تحت الـmarkdown بيقص آخر سطر في الكروت */
+    [data-testid="stMarkdownContainer"]:has(> div) { margin-bottom: 0 !important; }
     .block-container {
         padding-top: 3.6rem !important; padding-bottom: 1rem !important;
         padding-left: 1.2rem !important; padding-right: 1.2rem !important;
@@ -338,6 +340,12 @@ CATEGORY_EMOJI = {
 # ITEM_IMAGES = {"مشلتت سادة": "https://example.com/mshaltat.jpg"}
 ITEM_IMAGES = {}
 
+# صور الأصناف الجاهزة (ملف item_images.py جنب app.py). لو الملف مش موجود بتظهر رسومات بديلة.
+try:
+    from item_images import ITEM_PHOTOS
+except ImportError:
+    ITEM_PHOTOS = {}
+
 ITEM_CATEGORY = {name: cat for cat, items in MENU_DATA.items() for name in items}
 
 
@@ -352,11 +360,262 @@ def _local_image_data_uri(item_name: str):
     return None
 
 
+# ==========================================
+# صور الأصناف (مرسومة بالكود SVG — بدون ملفات خارجية)
+# ==========================================
+import random as _rnd
+
+_C = {  # ألوان الحشوات
+    "meat": ("#7c3f1d", "#a0522d"), "cheese": ("#fcd34d", "#fbbf24"), "white": ("#fffbeb", "#f5f5f4"),
+    "kraft": ("#fde68a", "#f59e0b"), "halloumi": ("#fef3c7", "#e7c98a"), "nutella": ("#5b3418", "#3f2210"),
+    "chicken": ("#f4c27a", "#d98b3a"), "pizza": ("#dc2626", "#fde047"), "honey": ("#fef9c3", "#f59e0b"),
+    "labneh": ("#fafaf9", "#a3e635"), "sausage": ("#e07a5f", "#b5543c"), "zaatar": ("#4d7c0f", "#a16207"),
+    "falafel": ("#8b5a2b", "#65a30d"), "potato": ("#fde68a", "#eab308"), "muhammara": ("#c2410c", "#9a3412"),
+    "spinach": ("#166534", "#22c55e"), "egg": ("#fffbeb", "#f59e0b"), "veg": ("#16a34a", "#dc2626"),
+    "pomegranate": ("#7c3f1d", "#be123c"), "ketchup": ("#e07a5f", "#dc2626"), "mexican": ("#d98b3a", "#16a34a"),
+    "burger": ("#6b3a1e", "#16a34a"), "shawarma": ("#e3a857", "#f5f5f4"), "mozzarella": ("#fffbeb", "#fde68a"),
+}
+
+ITEM_FILLING = {
+    "مشلتت سادة": None, "مشلتت قشطة عسل": "honey", "مشلتت كرافت": "kraft", "مشلتت لحم": "meat",
+    "مشلتت حلوم": "halloumi", "مشلتت عكاوي": "white", "مشلتت بيتزا": "pizza", "مشلتت لبنة": "labneh",
+    "مشلتت نوتيلا": "nutella", "مشلتت دجاج": "chicken",
+    "لحم سادة طازج": "meat", "لحم دبس رمان": "pomegranate", "نقانق سادة": "sausage", "نقانق كاتشب": "ketchup",
+    "دجاج مكسيكي": "mexican", "همبرجر": "burger", "شاورما دجاج": "shawarma",
+    "جبن عكاوي": "white", "جبن حلوم سادة": "halloumi", "جبن موزاريلا": "mozzarella", "جبن كرافت": "kraft",
+    "لبنة سادة": "labneh", "لبنة فلافل": "falafel", "بيض سادة": "egg", "بيض نقانق": "egg",
+    "فلافل مشكل": "falafel", "بطاطا مهروسة": "potato", "محمرة سادة": "muhammara", "زعتر سادة مفتوح": "zaatar",
+    "زعتر جبن": "zaatar", "سبانخ سادة": "spinach",
+    "بيتزا خضار": "veg", "بيتزا مرجريتا": "mozzarella", "بيتزا لحم": "meat", "بيتزا دجاج": "chicken",
+}
+
+
+def _dots(rng, cx, cy, rx, ry, n, colors, rmin=3, rmax=6, shape="circle"):
+    out = []
+    for _ in range(n):
+        while True:
+            x, y = rng.uniform(-1, 1), rng.uniform(-1, 1)
+            if x * x + y * y <= 1:
+                break
+        col = rng.choice(colors)
+        r = rng.uniform(rmin, rmax)
+        px, py = cx + x * rx, cy + y * ry
+        if shape == "rect":
+            out.append(f"<rect x='{px:.0f}' y='{py:.0f}' width='{r*1.6:.0f}' height='{r:.0f}' rx='1.5' fill='{col}' "
+                       f"transform='rotate({rng.randint(0,90)} {px:.0f} {py:.0f})'/>")
+        else:
+            out.append(f"<circle cx='{px:.0f}' cy='{py:.0f}' r='{r:.1f}' fill='{col}'/>")
+    return "".join(out)
+
+
+def _topping(rng, kind, cx, cy, rx, ry):
+    """طبقة الحشوة فوق العجينة."""
+    if kind is None:
+        return ""
+    a, b = _C[kind]
+    if kind in ("meat", "pomegranate"):
+        extra = _dots(rng, cx, cy, rx * .8, ry * .7, 6, ["#be123c"], 2.5, 3.5) if kind == "pomegranate" else ""
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='{b}' opacity='.9'/>"
+                + _dots(rng, cx, cy, rx * .9, ry * .8, 28, [a, "#5c2c12", b], 2.5, 5) + extra)
+    if kind in ("sausage", "ketchup"):
+        s = "".join(f"<ellipse cx='{cx + dx}' cy='{cy + dy}' rx='9' ry='6' fill='{_C['sausage'][0]}' stroke='{_C['sausage'][1]}' stroke-width='2'/>"
+                    for dx, dy in [(-rx*.5, -3), (0, 4), (rx*.5, -2), (-rx*.2, -ry*.5), (rx*.25, ry*.45)])
+        k = f"<path d='M{cx-rx*.8},{cy} q{rx*.4},-10 {rx*.8},0 t{rx*.8},0' stroke='#dc2626' stroke-width='3' fill='none'/>" if kind == "ketchup" else ""
+        return f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#fde68a' opacity='.8'/>" + s + k
+    if kind == "egg":
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#fffbeb'/>"
+                f"<circle cx='{cx}' cy='{cy}' r='{min(rx, ry)*.55:.0f}' fill='#f59e0b'/>"
+                f"<circle cx='{cx-4}' cy='{cy-4}' r='3' fill='#fde68a'/>")
+    if kind == "zaatar":
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#65a30d' opacity='.85'/>"
+                + _dots(rng, cx, cy, rx * .95, ry * .9, 70, ["#365314", "#4d7c0f", "#a16207"], 1, 2))
+    if kind in ("falafel",):
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#fafaf9' opacity='.9'/>"
+                + _dots(rng, cx, cy, rx * .7, ry * .6, 6, ["#8b5a2b", "#7c4a1e"], 6, 8)
+                + _dots(rng, cx, cy, rx * .9, ry * .8, 10, ["#65a30d"], 1.5, 2.5))
+    if kind == "spinach":
+        return ""  # السبانخ فطيرة مقفولة
+    if kind == "labneh":
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#fafaf9'/>"
+                + _dots(rng, cx, cy, rx * .8, ry * .7, 10, ["#4d7c0f", "#84cc16"], 1.5, 2.5)
+                + f"<path d='M{cx-rx*.6},{cy} q{rx*.3},-6 {rx*.6},0 t{rx*.6},0' stroke='#eab308' stroke-width='2' fill='none' opacity='.8'/>")
+    if kind == "honey":
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#fffbeb'/>"
+                f"<path d='M{cx-rx*.8},{cy-ry*.3} q{rx*.4},14 {rx*.8},0 t{rx*.8},0 M{cx-rx*.7},{cy+ry*.35} q{rx*.35},-12 {rx*.7},0 t{rx*.7},0' "
+                f"stroke='#f59e0b' stroke-width='4' fill='none' stroke-linecap='round'/>")
+    if kind == "nutella":
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='{a}'/>"
+                f"<path d='M{cx-rx*.6},{cy} q{rx*.3},-8 {rx*.6},0 t{rx*.6},0' stroke='#7c4a1e' stroke-width='3' fill='none'/>"
+                + _dots(rng, cx, cy, rx * .8, ry * .7, 8, ["#fafaf9"], 1.5, 2))
+    if kind in ("pizza", "veg"):
+        base = f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#dc2626'/><ellipse cx='{cx}' cy='{cy}' rx='{rx*.92}' ry='{ry*.9}' fill='#fde047' opacity='.85'/>"
+        return base + _dots(rng, cx, cy, rx * .85, ry * .8, 9, ["#b91c1c", "#16a34a", "#1f2937"], 3, 5)
+    if kind in ("chicken", "shawarma", "mexican"):
+        cols = [a, b, "#c2410c"] + (["#16a34a", "#dc2626"] if kind == "mexican" else [])
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#fde68a' opacity='.8'/>"
+                + _dots(rng, cx, cy, rx * .85, ry * .75, 14, cols, 4, 7, "rect"))
+    if kind == "burger":
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='#fde68a' opacity='.8'/>"
+                + _dots(rng, cx, cy, rx * .8, ry * .7, 18, ["#6b3a1e", "#5c2c12"], 3, 5)
+                + _dots(rng, cx, cy, rx * .8, ry * .7, 6, ["#16a34a", "#dc2626"], 2.5, 3.5))
+    if kind == "muhammara":
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='{a}'/>"
+                + _dots(rng, cx, cy, rx * .85, ry * .8, 14, ["#7c2d12", "#a16207"], 1.5, 3))
+    if kind == "potato":
+        return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='{a}'/>"
+                + _dots(rng, cx, cy, rx * .85, ry * .8, 12, ["#16a34a", "#dc2626"], 1.2, 2))
+    # أجبان
+    return (f"<ellipse cx='{cx}' cy='{cy}' rx='{rx}' ry='{ry}' fill='{a}'/>"
+            + _dots(rng, cx, cy, rx * .85, ry * .75, 10, [b], 2, 4)
+            + (_dots(rng, cx, cy, rx * .8, ry * .7, 6, ["#15803d"], 1.5, 2) if kind in ("white", "halloumi") else ""))
+
+
+_SVG_DEFS = (
+    "<defs>"
+    # إضاءة وتجسيم 3D لكل الأشكال (ضوء من فوق على الشمال)
+    "<filter id='emb' x='-10%' y='-10%' width='120%' height='130%'>"
+    "<feGaussianBlur in='SourceAlpha' stdDeviation='2.2' result='b'/>"
+    "<feSpecularLighting in='b' surfaceScale='3.5' specularConstant='.75' specularExponent='18' lighting-color='#fff' result='s'>"
+    "<fePointLight x='40' y='-30' z='90'/></feSpecularLighting>"
+    "<feComposite in='s' in2='SourceAlpha' operator='in' result='s2'/>"
+    "<feDiffuseLighting in='b' surfaceScale='3.5' diffuseConstant='1' lighting-color='#fff' result='d'>"
+    "<feDistantLight azimuth='225' elevation='55'/></feDiffuseLighting>"
+    "<feComposite in='SourceGraphic' in2='d' operator='arithmetic' k1='1.15' k2='0' k3='0' k4='0' result='lit'/>"
+    "<feComposite in='lit' in2='s2' operator='arithmetic' k1='0' k2='1' k3='.55' k4='0' result='o'/>"
+    "<feComposite in='o' in2='SourceAlpha' operator='in'/></filter>"
+    "<filter id='shadow' x='-20%' y='-50%' width='140%' height='200%'><feGaussianBlur stdDeviation='4'/></filter>"
+    "<radialGradient id='dough' cx='40%' cy='35%' r='75%'><stop offset='0' stop-color='#fde7b8'/>"
+    "<stop offset='.6' stop-color='#f0c27a'/><stop offset='1' stop-color='#d99a4e'/></radialGradient>"
+    "<radialGradient id='crust' cx='40%' cy='30%' r='80%'><stop offset='0' stop-color='#f3c97f'/>"
+    "<stop offset='1' stop-color='#b8732f'/></radialGradient>"
+    "<radialGradient id='crust2' cx='40%' cy='30%' r='80%'><stop offset='0' stop-color='#e9ad62'/>"
+    "<stop offset='1' stop-color='#9a5a22'/></radialGradient>"
+    "<linearGradient id='shine' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#000' stop-opacity='.25'/>"
+    "<stop offset='.3' stop-color='#fff' stop-opacity='.35'/><stop offset='.55' stop-color='#fff' stop-opacity='0'/>"
+    "<stop offset='1' stop-color='#000' stop-opacity='.3'/></linearGradient>"
+    "</defs>"
+)
+
+
+def _svg(inner: str, bg: str) -> str:
+    return (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 120' preserveAspectRatio='xMidYMid meet'>"
+            f"{_SVG_DEFS}"
+            f"<radialGradient id='bg' cx='50%' cy='40%' r='75%'><stop offset='0' stop-color='#ffffff'/>"
+            f"<stop offset='1' stop-color='{bg}'/></radialGradient>"
+            f"<rect width='200' height='120' fill='url(#bg)'/>"
+            f"<ellipse cx='104' cy='106' rx='76' ry='9' fill='#000' opacity='.28' filter='url(#shadow)'/>"
+            f"<g filter='url(#emb)'>{inner}</g></svg>")
+
+
+def _mshaltat(rng, kind):
+    layers = "".join(f"<path d='M{38+i*3},{30+i*2} L{162-i*3},{30+i*2}' stroke='#c2852f' stroke-width='1.2' opacity='.5'/>"
+                     for i in range(0, 30, 6))
+    body = ("<rect x='34' y='22' width='132' height='80' rx='10' fill='url(#crust)'/>"
+            "<rect x='38' y='26' width='124' height='72' rx='8' fill='url(#dough)'/>"
+            + layers
+            + "".join(f"<path d='M{40+i*14},96 l12,-70' stroke='#d39b4a' stroke-width='1.5' opacity='.45'/>" for i in range(9)))
+    return _svg(body + _topping(rng, kind, 100, 62, 46, 24), "#fff3e0")
+
+
+def _fatayer(rng, kind):
+    if kind == "spinach":
+        body = ("<path d='M100,18 L168,98 L32,98 Z' fill='url(#crust)' stroke='#c98a3c' stroke-width='3' stroke-linejoin='round'/>"
+                "<path d='M100,18 L100,98 M66,58 L100,98 L134,58' stroke='#c98a3c' stroke-width='2' fill='none'/>"
+                + _dots(rng, 100, 70, 30, 12, 14, ["#d39b4a"], 1, 1.6))
+        return _svg(body, "#ecfccb")
+    if kind in ("zaatar", "muhammara", "potato") or kind is None:
+        body = "<ellipse cx='100' cy='62' rx='72' ry='42' fill='url(#crust)'/><ellipse cx='100' cy='62' rx='64' ry='35' fill='url(#dough)'/>"
+        return _svg(body + _topping(rng, kind, 100, 62, 58, 30), "#fef9c3")
+    body = ("<path d='M14,62 Q30,20 100,24 Q170,20 186,62 Q170,104 100,100 Q30,104 14,62 Z' fill='url(#crust2)'/>"
+            "<path d='M26,62 Q42,32 100,34 Q158,32 174,62 Q158,92 100,90 Q42,92 26,62 Z' fill='url(#dough)'/>")
+    return _svg(body + _topping(rng, kind, 100, 62, 60, 22), "#fff7ed")
+
+
+def _pizza(rng, kind):
+    body = "<circle cx='100' cy='60' r='50' fill='url(#crust2)'/><circle cx='100' cy='60' r='43' fill='#dc2626'/>"
+    body += "<circle cx='100' cy='60' r='40' fill='#fde68a'/>"
+    if kind == "mozzarella":  # مرجريتا
+        body += _dots(rng, 100, 60, 32, 32, 7, ["#fffbeb"], 6, 9) + _dots(rng, 100, 60, 30, 30, 6, ["#15803d"], 3, 4)
+    elif kind == "veg":
+        body += _dots(rng, 100, 60, 34, 34, 22, ["#16a34a", "#dc2626", "#1f2937", "#f59e0b"], 3, 5)
+    elif kind == "meat":
+        body += _dots(rng, 100, 60, 34, 34, 26, ["#7c3f1d", "#5c2c12"], 3, 5) + _dots(rng, 100, 60, 32, 32, 6, ["#16a34a"], 2, 3)
+    else:
+        body += _dots(rng, 100, 60, 34, 34, 16, ["#d98b3a", "#c2410c", "#f4c27a"], 4, 7, "rect") + _dots(rng, 100, 60, 32, 32, 6, ["#16a34a"], 2, 3)
+    body += "".join(f"<path d='M100,60 L{100+50*__import__('math').cos(t):.0f},{60+50*__import__('math').sin(t):.0f}' stroke='#b45309' stroke-width='1.2' opacity='.5'/>"
+                    for t in [i * 1.047 for i in range(6)])
+    return _svg(body, "#fee2e2")
+
+
+def _meal(rng, name):
+    wrap = {"وجبة تشكن": "#f4c27a", "وجبة طلياني": "#dc2626", "وجبة شح": "#7c3f1d", "وجبة زعيم": "#16a34a"}.get(name, "#f4c27a")
+    body = ("<rect x='22' y='52' width='156' height='50' rx='8' fill='#78350f' opacity='.85'/>"
+            "<rect x='26' y='48' width='148' height='48' rx='8' fill='#fbbf24' opacity='.35'/>"
+            f"<path d='M40,74 L110,58 L118,74 L48,90 Z' fill='url(#dough)' stroke='#d39b4a' stroke-width='2'/>"
+            f"<path d='M48,74 L108,61 L112,70 L52,83 Z' fill='{wrap}' opacity='.85'/>"
+            "<rect x='126' y='40' width='38' height='46' rx='4' fill='#dc2626'/>"
+            + "".join(f"<rect x='{129+i*6}' y='{24+(i%2)*5}' width='5' height='24' rx='2' fill='#facc15' stroke='#eab308'/>" for i in range(6))
+            + "<rect x='126' y='40' width='38' height='46' rx='4' fill='#dc2626'/>"
+            "<text x='145' y='70' font-size='14' text-anchor='middle' fill='#fff' font-weight='bold'>★</text>")
+    return _svg(body, "#ede9fe")
+
+
+def _side(rng, name):
+    if name == "شيبسي":
+        body = ("<path d='M66,16 L134,16 L140,104 L60,104 Z' fill='#f59e0b'/>"
+                "<path d='M66,16 L134,16 L135,26 L65,26 Z M61,94 L139,94 L140,104 L60,104 Z' fill='#b45309'/>"
+                "<ellipse cx='100' cy='60' rx='24' ry='18' fill='#fde68a'/>"
+                "<ellipse cx='100' cy='60' rx='16' ry='11' fill='#facc15' stroke='#eab308' stroke-width='2'/>")
+    else:
+        body = ("".join(f"<rect x='{70+i*8}' y='{18+(i%3)*6}' width='7' height='44' rx='2' fill='#facc15' stroke='#eab308'/>" for i in range(8))
+                + "<path d='M62,48 L138,48 L128,104 L72,104 Z' fill='#dc2626'/>"
+                "<path d='M62,48 L138,48 L136,58 L64,58 Z' fill='#b91c1c'/>"
+                "<text x='100' y='86' font-size='16' text-anchor='middle' fill='#fff' font-weight='bold'>★</text>")
+    return _svg(body, "#cffafe")
+
+
+def _drink(rng, name):
+    if name == "مياه":
+        body = ("<rect x='86' y='8' width='28' height='12' rx='3' fill='#2563eb'/>"
+                "<path d='M84,22 L116,22 Q128,34 128,48 L128,100 Q128,106 122,106 L78,106 Q72,106 72,100 L72,48 Q72,34 84,22 Z' fill='#bfdbfe' stroke='#60a5fa' stroke-width='2'/>"
+                "<rect x='72' y='58' width='56' height='24' fill='#3b82f6'/>"
+                "<path d='M80,42 q6,-4 12,0' stroke='#fff' stroke-width='3' fill='none' opacity='.7'/>"
+                "<path d='M84,22 L116,22 Q128,34 128,48 L128,100 Q128,106 122,106 L78,106 Q72,106 72,100 L72,48 Q72,34 84,22 Z' fill='url(#shine)'/>")
+    else:
+        main, acc = ("#1d4ed8", "#dc2626") if name == "بيبسي" else ("#16a34a", "#facc15")
+        body = (f"<rect x='74' y='14' width='52' height='92' rx='10' fill='{main}'/>"
+                "<rect x='78' y='10' width='44' height='8' rx='3' fill='#cbd5e1'/>"
+                "<rect x='78' y='100' width='44' height='8' rx='3' fill='#94a3b8'/>"
+                f"<path d='M74,52 q13,-10 26,0 t26,0 L126,66 q-13,10 -26,0 t-26,0 Z' fill='{acc}'/>"
+                "<path d='M74,70 q13,-8 26,0 t26,0' stroke='#fff' stroke-width='3' fill='none'/>"
+                "<rect x='74' y='14' width='52' height='92' rx='10' fill='url(#shine)'/>")
+    return _svg(body, "#dbeafe")
+
+
+def item_svg_data_uri(item_name: str) -> str:
+    rng = _rnd.Random(item_name)  # نفس الصنف = نفس الرسمة دايماً
+    cat = ITEM_CATEGORY.get(item_name, "")
+    kind = ITEM_FILLING.get(item_name)
+    if cat == "المشلتت":
+        svg = _mshaltat(rng, kind)
+    elif cat == "البيتزا":
+        svg = _pizza(rng, kind)
+    elif cat == "الوجبات":
+        svg = _meal(rng, item_name)
+    elif cat == "المقبلات":
+        svg = _side(rng, item_name)
+    elif cat == "المشروبات":
+        svg = _drink(rng, item_name)
+    else:
+        svg = _fatayer(rng, kind)
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode()
+
+
 def item_image_html(item_name: str) -> str:
-    src = ITEM_IMAGES.get(item_name) or _local_image_data_uri(item_name)
+    src = ITEM_IMAGES.get(item_name) or _local_image_data_uri(item_name) or ITEM_PHOTOS.get(item_name)
     if src:
         return f"<img src='{html.escape(src, quote=True)}' alt=''>"
-    return f"<span class='emoji'>{CATEGORY_EMOJI.get(ITEM_CATEGORY.get(item_name, ''), '🥐')}</span>"
+    return f"<img src='{item_svg_data_uri(item_name)}' alt=''>"
 
 
 # ==========================================
@@ -512,7 +771,7 @@ def get_today_totals():
 st.markdown("""
 <style>
     .block-container { padding-top: 3.4rem !important; }
-    .st-key-topbar { background: #1e293b; border-radius: 14px; padding: 8px 14px !important; }
+    .st-key-topbar { background: #1e293b; border-radius: 14px; padding: 8px 14px 10px !important; gap: 6px !important; }
     .st-key-topbar .tb-brand { color: #fff; font-size: 17px; font-weight: 900; white-space: nowrap; padding-top: 4px; }
     .st-key-topbar .tb-meta { color: #cbd5e1; font-size: 13px; font-weight: 700; white-space: nowrap; padding-top: 7px; text-align: center !important; }
     .st-key-topbar .tb-meta b { color: #fff; }
@@ -538,12 +797,12 @@ st.markdown("""
     [class*="st-key-tile_"] .stElementContainer:has(.stButton) { position: absolute !important; inset: 0; z-index: 5; margin: 0 !important; width: 100% !important; }
     [class*="st-key-tile_"] .stButton, [class*="st-key-tile_"] .stButton > button { width: 100% !important; height: 100% !important; opacity: 0; cursor: pointer; }
     .tile { direction: rtl; text-align: center; }
-    .tile-top { height: 78px; display: flex; align-items: center; justify-content: center; position: relative; }
+    .tile-top { height: 120px; display: flex; align-items: center; justify-content: center; position: relative; }
     .tile-top img { width: 100%; height: 100%; object-fit: cover; }
     .tile-top .emoji { font-size: 44px; }
     .tile-name { font-size: 15px; font-weight: 900; color: #0f172a; padding: 6px 6px 0; line-height: 1.3; min-height: 44px;
                  display: flex; align-items: center; justify-content: center; text-align: center !important; }
-    .tile-price { font-size: 14px; font-weight: 800; color: #475569; padding-bottom: 8px; text-align: center !important; }
+    .tile-price { font-size: 16px; font-weight: 900; color: #15803d; padding: 2px 0 10px; text-align: center !important; direction: rtl; }
     .tile-badge { position: absolute; top: 6px; left: 6px; background: #0f172a; color: #fff; border-radius: 999px;
                   min-width: 26px; height: 26px; font-size: 13px; font-weight: 900; display: flex; align-items: center; justify-content: center; }
 
@@ -564,8 +823,8 @@ st.markdown("""
 
     [class*="st-key-oline_"] { border-bottom: 1px dashed #e2e8f0; padding: 6px 0 !important; gap: 0 !important; }
     .ol-name { font-size: 14px; font-weight: 800; color: #0f172a; line-height: 1.3; }
-    .ol-sub { font-size: 12px; color: #64748b; font-weight: 700; }
-    .ol-tot { font-size: 14px; font-weight: 900; color: #0f172a; text-align: left !important; padding-top: 4px; }
+    .ol-sub { font-size: 13px; color: #334155; font-weight: 800; }
+    .ol-tot { font-size: 15px; direction: rtl; font-weight: 900; color: #0f172a; text-align: left !important; padding-top: 4px; }
     .ol-qty { text-align: center !important; font-size: 15px; font-weight: 900; padding-top: 4px; }
     [class*="st-key-oline_"] div.stButton > button { min-height: 30px !important; height: 30px; padding: 0 !important;
         border-radius: 50% !important; width: 30px !important; background: #f1f5f9; border: none; }
@@ -606,27 +865,6 @@ ORDER_TYPES = ["سفري", "محلي", "توصيل"]
 
 def cat_color(cat: str) -> str:
     return CATEGORY_COLORS[list(MENU_DATA).index(cat) % len(CATEGORY_COLORS)]
-
-
-def render_top_bar():
-    today_sales, inv_count = get_today_totals()
-    page = st.session_state.get("page", "cashier")
-    with st.container(key="topbar"):
-        c = st.columns([2.2, 1.4, 1.6, 1, 1.1, 1, 0.8], gap="small", vertical_alignment="center")
-        c[0].markdown(f"<div class='tb-brand'>🥐 {SHOP_NAME}</div>", unsafe_allow_html=True)
-        c[1].markdown(f"<div class='tb-meta'>👤 <b>{html.escape(st.session_state['username'])}</b></div>", unsafe_allow_html=True)
-        c[2].markdown(f"<div class='tb-meta'>اليوم: <b>{inv_count}</b> فاتورة · <b>{today_sales:.3f}</b> د.ك</div>",
-                      unsafe_allow_html=True)
-        for col, (key, label) in zip(c[3:6], [("cashier", "🧾 الكاشير"), ("history", "📊 المبيعات"), ("settings", "⚙️ الاعدادات")]):
-            with col:
-                if st.button(label, key=f"nav_{key}", use_container_width=True,
-                             type="primary" if page == key else "secondary"):
-                    st.session_state["page"] = key
-                    st.rerun()
-        with c[6]:
-            if st.button("خروج", key="nav_logout", use_container_width=True):
-                st.session_state.clear()
-                st.rerun()
 
 
 # ==========================================
@@ -881,7 +1119,512 @@ def show_settings():
 
 
 # ==========================================
-# 9. التشغيل
+# 10. باقي النظام: المشتريات، المصروفات، الموظفين، السلف، الرواتب، التقارير
+# ==========================================
+def init_more_tables():
+    conn = get_connection()
+    c = conn.cursor()
+    c.execute("""CREATE TABLE IF NOT EXISTS purchases(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT, supplier TEXT, item TEXT, qty REAL, unit TEXT,
+            unit_price REAL, total REAL, payment_method TEXT, notes TEXT, user TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS expenses(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT, category TEXT, description TEXT, amount REAL,
+            payment_method TEXT, user TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS employees(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT, job TEXT, phone TEXT, base_salary REAL,
+            start_date TEXT, active INTEGER DEFAULT 1)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS advances(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER, date TEXT, amount REAL, notes TEXT, user TEXT,
+            settled_month TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS payroll(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER, month TEXT, base_salary REAL, bonus REAL,
+            deductions REAL, advances_deducted REAL, net REAL, paid_date TEXT, user TEXT,
+            UNIQUE(employee_id, month))""")
+    conn.commit()
+    conn.close()
+
+
+init_more_tables()
+
+ADMIN_ROLES = ("مدير", "محاسب")
+PURCHASE_UNITS = ["كيلو", "كرتون", "كيس", "علبة", "حبة", "لتر", "ربطة"]
+EXPENSE_CATEGORIES = ["إيجار", "كهرباء وماء", "غاز", "صيانة", "تغليف وأكياس", "توصيل", "نظافة", "تسويق", "رسوم حكومية", "أخرى"]
+PAY_METHODS = ["كاش", "كي نت (KNET)", "تحويل بنكي"]
+
+
+def is_admin() -> bool:
+    return st.session_state.get("role") in ADMIN_ROLES
+
+
+def q_df(sql: str, params=()) -> pd.DataFrame:
+    conn = get_connection()
+    df = pd.read_sql_query(sql, conn, params=params)
+    conn.close()
+    return df
+
+
+def q_exec(sql: str, params=()):
+    conn = get_connection()
+    conn.execute(sql, params)
+    conn.commit()
+    conn.close()
+
+
+def money(v) -> str:
+    return f"{float(v or 0):.3f} د.ك"
+
+
+def date_range_picker(key: str, default_days_back: int = 0):
+    today = datetime.now().date()
+    start = today.replace(day=1) if default_days_back == -1 else today
+    c_from, c_to = st.columns(2)
+    d_from = c_from.date_input("من تاريخ", value=start, key=f"{key}_from")
+    d_to = c_to.date_input("إلى تاريخ", value=today, key=f"{key}_to")
+    return str(d_from), str(d_to)
+
+
+def delete_row_widget(table: str, df: pd.DataFrame, key: str, label_col: str):
+    """حذف سجل (للمدير والمحاسب فقط)."""
+    if df.empty or not is_admin():
+        return
+    with st.expander("🗑️ حذف سجل"):
+        opts = {f"#{r['id']} — {r[label_col]}": int(r["id"]) for _, r in df.iterrows()}
+        sel = st.selectbox("اختر السجل", list(opts), key=f"{key}_sel")
+        if st.button("حذف نهائي", key=f"{key}_del"):
+            q_exec(f"DELETE FROM {table} WHERE id=?", (opts[sel],))
+            st.success("تم الحذف.")
+            st.rerun()
+
+
+# ---------- المشتريات ----------
+def show_purchases():
+    st.markdown("<div class='page-title'>🛒 المشتريات</div>", unsafe_allow_html=True)
+
+    with st.container(border=True):
+        st.markdown("**تسجيل فاتورة شراء**")
+        suppliers = q_df("SELECT DISTINCT supplier FROM purchases WHERE supplier<>'' ORDER BY supplier")["supplier"].tolist()
+        with st.form("purchase_form", clear_on_submit=True):
+            c1, c2, c3 = st.columns(3)
+            p_date = c1.date_input("التاريخ", value=datetime.now().date())
+            supplier = c2.text_input("المورد", placeholder="مثال: مطاحن الكويت" + (f" (سابقاً: {suppliers[0]})" if suppliers else ""))
+            item = c3.text_input("الصنف", placeholder="مثال: طحين، جبن، زيت")
+            c4, c5, c6, c7 = st.columns(4)
+            qty = c4.number_input("الكمية", min_value=0.0, value=1.0, step=1.0)
+            unit = c5.selectbox("الوحدة", PURCHASE_UNITS)
+            unit_price = c6.number_input("سعر الوحدة (د.ك)", min_value=0.0, step=0.250, format="%.3f")
+            pay = c7.selectbox("طريقة الدفع", PAY_METHODS + ["آجل (دين للمورد)"])
+            notes = st.text_input("ملاحظات")
+            if st.form_submit_button("حفظ", type="primary"):
+                if not item.strip() or qty <= 0 or unit_price <= 0:
+                    st.error("اكتب الصنف والكمية والسعر.")
+                else:
+                    q_exec("""INSERT INTO purchases(date, supplier, item, qty, unit, unit_price, total, payment_method, notes, user)
+                              VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                           (str(p_date), supplier.strip(), item.strip(), qty, unit, unit_price,
+                            round(qty * unit_price, 3), pay, notes.strip(), st.session_state["username"]))
+                    st.success(f"تم حفظ الشراء: {money(qty * unit_price)}")
+                    st.rerun()
+
+    d_from, d_to = date_range_picker("pur", -1)
+    df = q_df("""SELECT id, date, supplier, item, qty, unit, unit_price, total, payment_method, notes, user
+                 FROM purchases WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC""", (d_from, d_to))
+    m1, m2, m3 = st.columns(3)
+    m1.metric("إجمالي المشتريات", money(df["total"].sum() if not df.empty else 0))
+    m2.metric("عدد الفواتير", len(df))
+    m3.metric("آجل (دين للموردين)", money(df.loc[df["payment_method"].str.startswith("آجل"), "total"].sum() if not df.empty else 0))
+
+    if df.empty:
+        st.info("لا توجد مشتريات في هذه الفترة.")
+        return
+    st.dataframe(
+        df.rename(columns={"id": "#", "date": "التاريخ", "supplier": "المورد", "item": "الصنف", "qty": "الكمية",
+                           "unit": "الوحدة", "unit_price": "سعر الوحدة", "total": "الإجمالي",
+                           "payment_method": "الدفع", "notes": "ملاحظات", "user": "المستخدم"}),
+        use_container_width=True, hide_index=True,
+        column_config={"سعر الوحدة": st.column_config.NumberColumn(format="%.3f"),
+                       "الإجمالي": st.column_config.NumberColumn(format="%.3f")})
+    c_a, c_b = st.columns(2)
+    with c_a:
+        st.markdown("**حسب المورد**")
+        st.dataframe(df.groupby("supplier", as_index=False)["total"].sum().sort_values("total", ascending=False)
+                     .rename(columns={"supplier": "المورد", "total": "الإجمالي"}),
+                     use_container_width=True, hide_index=True,
+                     column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
+    with c_b:
+        st.markdown("**حسب الصنف**")
+        st.dataframe(df.groupby(["item", "unit"], as_index=False).agg(qty=("qty", "sum"), total=("total", "sum"))
+                     .sort_values("total", ascending=False)
+                     .rename(columns={"item": "الصنف", "unit": "الوحدة", "qty": "الكمية", "total": "الإجمالي"}),
+                     use_container_width=True, hide_index=True,
+                     column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
+    delete_row_widget("purchases", df, "pur", "item")
+
+
+# ---------- المصروفات ----------
+def show_expenses():
+    st.markdown("<div class='page-title'>💸 المصروفات</div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown("**تسجيل مصروف**")
+        with st.form("expense_form", clear_on_submit=True):
+            c1, c2, c3, c4 = st.columns(4)
+            e_date = c1.date_input("التاريخ", value=datetime.now().date())
+            cat = c2.selectbox("البند", EXPENSE_CATEGORIES)
+            amount = c3.number_input("المبلغ (د.ك)", min_value=0.0, step=0.500, format="%.3f")
+            pay = c4.selectbox("طريقة الدفع", PAY_METHODS)
+            desc = st.text_input("الوصف", placeholder="مثال: فاتورة كهرباء شهر نوفمبر")
+            if st.form_submit_button("حفظ", type="primary"):
+                if amount <= 0:
+                    st.error("اكتب المبلغ.")
+                else:
+                    q_exec("INSERT INTO expenses(date, category, description, amount, payment_method, user) VALUES (?,?,?,?,?,?)",
+                           (str(e_date), cat, desc.strip(), amount, pay, st.session_state["username"]))
+                    st.success(f"تم حفظ المصروف: {money(amount)}")
+                    st.rerun()
+
+    d_from, d_to = date_range_picker("exp", -1)
+    df = q_df("""SELECT id, date, category, description, amount, payment_method, user
+                 FROM expenses WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC""", (d_from, d_to))
+    st.metric("إجمالي المصروفات", money(df["amount"].sum() if not df.empty else 0))
+    if df.empty:
+        st.info("لا توجد مصروفات في هذه الفترة.")
+        return
+    c_a, c_b = st.columns([2, 1])
+    with c_a:
+        st.dataframe(df.rename(columns={"id": "#", "date": "التاريخ", "category": "البند", "description": "الوصف",
+                                        "amount": "المبلغ", "payment_method": "الدفع", "user": "المستخدم"}),
+                     use_container_width=True, hide_index=True,
+                     column_config={"المبلغ": st.column_config.NumberColumn(format="%.3f")})
+    with c_b:
+        st.markdown("**حسب البند**")
+        st.dataframe(df.groupby("category", as_index=False)["amount"].sum().sort_values("amount", ascending=False)
+                     .rename(columns={"category": "البند", "amount": "الإجمالي"}),
+                     use_container_width=True, hide_index=True,
+                     column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
+    delete_row_widget("expenses", df, "exp", "description")
+
+
+# ---------- الموظفين والسلف والرواتب ----------
+def outstanding_advances(up_to_date: str) -> pd.DataFrame:
+    """السلف اللي لسه ما اتخصمتش من راتب، لحد تاريخ معيّن."""
+    return q_df("""SELECT employee_id, SUM(amount) AS adv FROM advances
+                   WHERE settled_month IS NULL AND date <= ? GROUP BY employee_id""", (up_to_date,))
+
+
+def month_end(month: str) -> str:
+    y, m = map(int, month.split("-"))
+    nxt = datetime(y + (m == 12), (m % 12) + 1, 1)
+    return (nxt - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+
+
+def show_staff():
+    st.markdown("<div class='page-title'>👥 الموظفين والرواتب والسلف</div>", unsafe_allow_html=True)
+    t_emp, t_adv, t_pay = st.tabs(["الموظفين", "السلف", "الرواتب"])
+
+    # ----- الموظفين -----
+    with t_emp:
+        with st.container(border=True):
+            st.markdown("**إضافة موظف**")
+            with st.form("emp_form", clear_on_submit=True):
+                c1, c2, c3, c4 = st.columns(4)
+                name = c1.text_input("الاسم")
+                job = c2.text_input("الوظيفة", placeholder="خباز، كاشير، توصيل...")
+                phone = c3.text_input("الهاتف")
+                salary = c4.number_input("الراتب الأساسي (د.ك)", min_value=0.0, step=10.0, format="%.3f")
+                start = st.date_input("تاريخ التعيين", value=datetime.now().date())
+                if st.form_submit_button("حفظ", type="primary"):
+                    if not name.strip():
+                        st.error("اكتب اسم الموظف.")
+                    else:
+                        q_exec("INSERT INTO employees(name, job, phone, base_salary, start_date, active) VALUES (?,?,?,?,?,1)",
+                               (name.strip(), job.strip(), phone.strip(), salary, str(start)))
+                        st.success("تمت إضافة الموظف.")
+                        st.rerun()
+
+        emps = q_df("SELECT id, name, job, phone, base_salary, start_date, active FROM employees ORDER BY active DESC, name")
+        if emps.empty:
+            st.info("لا يوجد موظفين بعد.")
+        else:
+            adv = outstanding_advances(datetime.now().strftime("%Y-%m-%d"))
+            emps = emps.merge(adv, left_on="id", right_on="employee_id", how="left").fillna({"adv": 0})
+            st.markdown("**تعديل بيانات الموظفين** (عدّل في الجدول مباشرة ثم اضغط حفظ التعديلات)")
+            edited = st.data_editor(
+                emps[["id", "name", "job", "phone", "base_salary", "start_date", "active", "adv"]]
+                .assign(active=lambda d: d["active"].astype(bool)),
+                key="emp_editor", use_container_width=True, hide_index=True, disabled=["id", "adv"],
+                column_config={
+                    "id": "#", "name": "الاسم", "job": "الوظيفة", "phone": "الهاتف",
+                    "base_salary": st.column_config.NumberColumn("الراتب الأساسي", format="%.3f"),
+                    "start_date": "تاريخ التعيين",
+                    "active": st.column_config.CheckboxColumn("على رأس العمل"),
+                    "adv": st.column_config.NumberColumn("سلف غير مخصومة", format="%.3f"),
+                })
+            if st.button("💾 حفظ التعديلات", key="emp_save"):
+                conn = get_connection()
+                for _, r in edited.iterrows():
+                    conn.execute("UPDATE employees SET name=?, job=?, phone=?, base_salary=?, start_date=?, active=? WHERE id=?",
+                                 (r["name"], r["job"], r["phone"], float(r["base_salary"] or 0), r["start_date"],
+                                  int(bool(r["active"])), int(r["id"])))
+                conn.commit()
+                conn.close()
+                st.success("تم حفظ التعديلات.")
+                st.rerun()
+
+    active = q_df("SELECT id, name, base_salary FROM employees WHERE active=1 ORDER BY name")
+
+    # ----- السلف -----
+    with t_adv:
+        if active.empty:
+            st.info("أضف موظفين أولاً.")
+        else:
+            with st.container(border=True):
+                st.markdown("**صرف سلفة**")
+                with st.form("adv_form", clear_on_submit=True):
+                    c1, c2, c3 = st.columns(3)
+                    emp_map = dict(zip(active["name"], active["id"]))
+                    emp = c1.selectbox("الموظف", list(emp_map))
+                    a_date = c2.date_input("التاريخ", value=datetime.now().date())
+                    amount = c3.number_input("المبلغ (د.ك)", min_value=0.0, step=5.0, format="%.3f")
+                    notes = st.text_input("ملاحظات")
+                    if st.form_submit_button("صرف السلفة", type="primary"):
+                        if amount <= 0:
+                            st.error("اكتب مبلغ السلفة.")
+                        else:
+                            q_exec("INSERT INTO advances(employee_id, date, amount, notes, user, settled_month) VALUES (?,?,?,?,?,NULL)",
+                                   (int(emp_map[emp]), str(a_date), amount, notes.strip(), st.session_state["username"]))
+                            st.success(f"تم صرف سلفة {money(amount)} لـ {emp}. ستُخصم تلقائياً من راتب الشهر.")
+                            st.rerun()
+
+        adv_all = q_df("""SELECT a.id, a.date, e.name, a.amount, a.notes,
+                                 COALESCE(a.settled_month, '') AS settled_month, a.user
+                          FROM advances a LEFT JOIN employees e ON e.id = a.employee_id
+                          ORDER BY a.date DESC, a.id DESC""")
+        if not adv_all.empty:
+            open_adv = adv_all[adv_all["settled_month"] == ""]
+            st.metric("إجمالي السلف غير المخصومة", money(open_adv["amount"].sum()))
+            st.dataframe(adv_all.assign(settled_month=adv_all["settled_month"].replace("", "لم تُخصم بعد"))
+                         .rename(columns={"id": "#", "date": "التاريخ", "name": "الموظف", "amount": "المبلغ",
+                                          "notes": "ملاحظات", "settled_month": "خُصمت من راتب شهر", "user": "المستخدم"}),
+                         use_container_width=True, hide_index=True,
+                         column_config={"المبلغ": st.column_config.NumberColumn(format="%.3f")})
+            if is_admin() and not open_adv.empty:
+                with st.expander("🗑️ حذف سلفة (غير مخصومة فقط)"):
+                    opts = {f"#{r['id']} — {r['name']} — {money(r['amount'])}": int(r["id"]) for _, r in open_adv.iterrows()}
+                    sel = st.selectbox("اختر السلفة", list(opts), key="adv_sel")
+                    if st.button("حذف نهائي", key="adv_del"):
+                        q_exec("DELETE FROM advances WHERE id=? AND settled_month IS NULL", (opts[sel],))
+                        st.rerun()
+
+    # ----- الرواتب -----
+    with t_pay:
+        months = pd.period_range(end=pd.Timestamp.now(), periods=12, freq="M").strftime("%Y-%m").tolist()[::-1]
+        month = st.selectbox("الشهر", months)
+        paid = q_df("""SELECT p.id, e.name, p.base_salary, p.bonus, p.deductions, p.advances_deducted, p.net, p.paid_date, p.user
+                       FROM payroll p LEFT JOIN employees e ON e.id = p.employee_id WHERE p.month=? ORDER BY e.name""", (month,))
+        paid_ids = set(q_df("SELECT employee_id FROM payroll WHERE month=?", (month,))["employee_id"].tolist())
+        pending = active[~active["id"].isin(paid_ids)]
+
+        if not pending.empty:
+            adv = outstanding_advances(month_end(month))
+            sheet = pending.merge(adv, left_on="id", right_on="employee_id", how="left").fillna({"adv": 0})
+            sheet = sheet[["id", "name", "base_salary", "adv"]].assign(bonus=0.0, deductions=0.0)
+            st.markdown(f"**كشف رواتب شهر {month}** — السلف غير المخصومة تُخصم تلقائياً. اكتب المكافآت والخصومات إن وجدت:")
+            ed = st.data_editor(
+                sheet, key=f"pay_editor_{month}", use_container_width=True, hide_index=True,
+                disabled=["id", "name", "base_salary", "adv"],
+                column_config={
+                    "id": "#", "name": "الموظف",
+                    "base_salary": st.column_config.NumberColumn("الراتب الأساسي", format="%.3f"),
+                    "adv": st.column_config.NumberColumn("سلف تُخصم", format="%.3f"),
+                    "bonus": st.column_config.NumberColumn("مكافأة / إضافي", min_value=0.0, format="%.3f"),
+                    "deductions": st.column_config.NumberColumn("خصومات / غياب", min_value=0.0, format="%.3f"),
+                })
+            ed["net"] = ed["base_salary"] + ed["bonus"] - ed["deductions"] - ed["adv"]
+            st.dataframe(ed[["name", "net"]].rename(columns={"name": "الموظف", "net": "الصافي المستحق"}),
+                         use_container_width=True, hide_index=True,
+                         column_config={"الصافي المستحق": st.column_config.NumberColumn(format="%.3f")})
+            st.metric("إجمالي الصافي للصرف", money(ed["net"].sum()))
+            if (ed["net"] < 0).any():
+                st.warning("فيه موظف صافيه بالسالب (السلف أكبر من الراتب). الزيادة هتفضل سلفة على الشهر الجاي.")
+            if st.button(f"✅ صرف رواتب {month}", key="run_payroll", type="primary", disabled=not is_admin()):
+                conn = get_connection()
+                today = datetime.now().strftime("%Y-%m-%d")
+                for _, r in ed.iterrows():
+                    emp_id = int(r["id"])
+                    gross = float(r["base_salary"] + r["bonus"] - r["deductions"])
+                    adv_amt = float(r["adv"])
+                    deducted = min(adv_amt, max(gross, 0))
+                    net = round(gross - deducted, 3)
+                    conn.execute("""INSERT INTO payroll(employee_id, month, base_salary, bonus, deductions,
+                                    advances_deducted, net, paid_date, user) VALUES (?,?,?,?,?,?,?,?,?)""",
+                                 (emp_id, month, float(r["base_salary"]), float(r["bonus"]), float(r["deductions"]),
+                                  deducted, net, today, st.session_state["username"]))
+                    conn.execute("UPDATE advances SET settled_month=? WHERE employee_id=? AND settled_month IS NULL AND date<=?",
+                                 (month, emp_id, month_end(month)))
+                    leftover = round(adv_amt - deducted, 3)
+                    if leftover > 0:   # باقي السلفة يترحّل للشهر الجاي
+                        conn.execute("INSERT INTO advances(employee_id, date, amount, notes, user, settled_month) VALUES (?,?,?,?,?,NULL)",
+                                     (emp_id, today, leftover, f"باقي سلف مرحّل من رواتب {month}", st.session_state["username"]))
+                conn.commit()
+                conn.close()
+                st.success(f"تم صرف رواتب {month} وخصم السلف.")
+                st.rerun()
+            if not is_admin():
+                st.caption("صرف الرواتب متاح للمدير والمحاسب فقط.")
+        elif active.empty:
+            st.info("أضف موظفين أولاً.")
+        else:
+            st.success(f"تم صرف رواتب كل الموظفين لشهر {month}.")
+
+        if not paid.empty:
+            st.markdown(f"**رواتب مصروفة لشهر {month}**")
+            st.dataframe(paid.rename(columns={"id": "#", "name": "الموظف", "base_salary": "الأساسي", "bonus": "مكافأة",
+                                              "deductions": "خصومات", "advances_deducted": "سلف مخصومة",
+                                              "net": "الصافي المدفوع", "paid_date": "تاريخ الصرف", "user": "المستخدم"}),
+                         use_container_width=True, hide_index=True,
+                         column_config={c: st.column_config.NumberColumn(format="%.3f")
+                                        for c in ["الأساسي", "مكافأة", "خصومات", "سلف مخصومة", "الصافي المدفوع"]})
+            if is_admin():
+                with st.expander("↩️ إلغاء صرف راتب (يرجّع السلف كما كانت)"):
+                    opts = {f"#{r['id']} — {r['name']}": int(r["id"]) for _, r in paid.iterrows()}
+                    sel = st.selectbox("اختر", list(opts), key="pay_undo_sel")
+                    if st.button("إلغاء الصرف", key="pay_undo"):
+                        conn = get_connection()
+                        emp_id = conn.execute("SELECT employee_id FROM payroll WHERE id=?", (opts[sel],)).fetchone()[0]
+                        conn.execute("DELETE FROM payroll WHERE id=?", (opts[sel],))
+                        conn.execute("UPDATE advances SET settled_month=NULL WHERE employee_id=? AND settled_month=?", (emp_id, month))
+                        conn.execute("DELETE FROM advances WHERE employee_id=? AND settled_month IS NULL AND notes=?",
+                                     (emp_id, f"باقي سلف مرحّل من رواتب {month}"))
+                        conn.commit()
+                        conn.close()
+                        st.rerun()
+
+
+# ---------- التقارير ----------
+def show_reports():
+    st.markdown("<div class='page-title'>📈 التقارير والأرباح</div>", unsafe_allow_html=True)
+    d_from, d_to = date_range_picker("rep", -1)
+    sales = q_df("SELECT substr(date,1,10) AS d, total FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?", (d_from, d_to))
+    pur = q_df("SELECT date AS d, total FROM purchases WHERE date BETWEEN ? AND ?", (d_from, d_to))
+    exp = q_df("SELECT date AS d, amount AS total FROM expenses WHERE date BETWEEN ? AND ?", (d_from, d_to))
+    sal = q_df("SELECT paid_date AS d, net AS total FROM payroll WHERE paid_date BETWEEN ? AND ?", (d_from, d_to))
+    adv = q_df("SELECT date AS d, amount AS total FROM advances WHERE date BETWEEN ? AND ? AND notes NOT LIKE 'باقي سلف مرحّل%'",
+               (d_from, d_to))
+
+    s, p, e, w, a = (float(x["total"].sum()) for x in (sales, pur, exp, sal, adv))
+    profit = s - p - e - w - a
+
+    r1 = st.columns(3)
+    r1[0].metric("💰 المبيعات", money(s))
+    r1[1].metric("🛒 المشتريات", money(p))
+    r1[2].metric("💸 المصروفات", money(e))
+    r2 = st.columns(3)
+    r2[0].metric("👥 الرواتب المدفوعة", money(w))
+    r2[1].metric("🤝 السلف المصروفة", money(a))
+    r2[2].metric("✅ صافي الربح" if profit >= 0 else "⚠️ صافي الخسارة", money(profit))
+    st.caption("صافي الربح = المبيعات − المشتريات − المصروفات − الرواتب المدفوعة − السلف المصروفة (حساب نقدي: كل فلس طلع من الدرج).")
+
+    days = pd.DataFrame({"d": pd.date_range(d_from, d_to).strftime("%Y-%m-%d")})
+    for name, df in (("المبيعات", sales), ("المشتريات", pur), ("المصروفات", exp), ("الرواتب والسلف", pd.concat([sal, adv]))):
+        g = df.groupby("d")["total"].sum() if not df.empty else pd.Series(dtype=float)
+        days[name] = days["d"].map(g).fillna(0.0)
+    days["الصافي"] = days["المبيعات"] - days["المشتريات"] - days["المصروفات"] - days["الرواتب والسلف"]
+    days = days[days[["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف"]].abs().sum(axis=1) > 0]
+    if days.empty:
+        st.info("لا توجد حركة في هذه الفترة.")
+        return
+
+    st.markdown("#### يومياً")
+    st.bar_chart(days.set_index("d")[["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف"]], stack=False)
+    st.dataframe(days.rename(columns={"d": "اليوم"}).iloc[::-1], use_container_width=True, hide_index=True,
+                 column_config={c: st.column_config.NumberColumn(format="%.3f")
+                                for c in ["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف", "الصافي"]})
+
+    pay = q_df("""SELECT payment_method, SUM(total) AS total FROM sales
+                  WHERE substr(date,1,10) BETWEEN ? AND ? GROUP BY payment_method""", (d_from, d_to))
+    if not pay.empty:
+        st.markdown("#### المبيعات حسب طريقة الدفع")
+        st.dataframe(pay.rename(columns={"payment_method": "طريقة الدفع", "total": "الإجمالي"}),
+                     use_container_width=True, hide_index=True,
+                     column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
+
+
+# ---------- المستخدمين (للمدير) ----------
+def manage_users():
+    if st.session_state.get("role") != "مدير":
+        return
+    with st.container(border=True):
+        st.markdown("**المستخدمين** (للمدير فقط)")
+        users = q_df("SELECT username, role FROM users ORDER BY role, username")
+        st.dataframe(users.rename(columns={"username": "اسم المستخدم", "role": "الصلاحية"}),
+                     use_container_width=True, hide_index=True)
+        with st.form("user_form", clear_on_submit=True):
+            c1, c2, c3 = st.columns(3)
+            u = c1.text_input("اسم المستخدم (إنجليزي)")
+            pw = c2.text_input("كلمة المرور", type="password")
+            role = c3.selectbox("الصلاحية", ["كاشير", "محاسب", "مدير"])
+            if st.form_submit_button("إضافة / تحديث مستخدم"):
+                if not u.strip() or len(pw) < 4:
+                    st.error("اكتب اسم المستخدم وكلمة مرور 4 حروف على الأقل.")
+                else:
+                    q_exec("INSERT OR REPLACE INTO users(username, password, role) VALUES (?,?,?)",
+                           (u.strip().lower(), make_hashes(pw), role))
+                    st.success("تم الحفظ.")
+                    st.rerun()
+
+
+# ---------- الشريط العلوي والتنقل ----------
+NAV_PAGES = [
+    ("cashier", "🧾 الكاشير", False),
+    ("history", "📊 المبيعات", False),
+    ("purchases", "🛒 المشتريات", True),
+    ("expenses", "💸 المصروفات", True),
+    ("staff", "👥 الموظفين والرواتب", True),
+    ("reports", "📈 التقارير", True),
+    ("settings", "⚙️ الاعدادات", False),
+]
+
+
+def render_top_bar():
+    today_sales, inv_count = get_today_totals()
+    page = st.session_state.get("page", "cashier")
+    pages = [(k, label) for k, label, admin_only in NAV_PAGES if is_admin() or not admin_only]
+    with st.container(key="topbar"):
+        c = st.columns([2.4, 1.3, 2], gap="small", vertical_alignment="center")
+        c[0].markdown(f"<div class='tb-brand'>🥐 {SHOP_NAME}</div>", unsafe_allow_html=True)
+        c[1].markdown(f"<div class='tb-meta'>👤 <b>{html.escape(st.session_state['username'])}</b>"
+                      f" · {html.escape(st.session_state.get('role', ''))}</div>", unsafe_allow_html=True)
+        c[2].markdown(f"<div class='tb-meta'>اليوم: <b>{inv_count}</b> فاتورة · <b>{today_sales:.3f}</b> د.ك</div>",
+                      unsafe_allow_html=True)
+        cols = st.columns([1.3 if "الموظفين" in label else 1 for _, label in pages] + [0.7], gap="small")
+        for col, (key, label) in zip(cols, pages):
+            with col:
+                if st.button(label, key=f"nav_{key}", use_container_width=True,
+                             type="primary" if page == key else "secondary"):
+                    st.session_state["page"] = key
+                    st.rerun()
+        with cols[-1]:
+            if st.button("خروج", key="nav_logout", use_container_width=True):
+                st.session_state.clear()
+                st.rerun()
+
+
+PAGE_FUNCS = {
+    "history": lambda: show_history(),
+    "purchases": lambda: show_purchases(),
+    "expenses": lambda: show_expenses(),
+    "staff": lambda: show_staff(),
+    "reports": lambda: show_reports(),
+    "settings": lambda: (show_settings(), manage_users()),
+}
+
+
+# ==========================================
+# 11. التشغيل
 # ==========================================
 if "logged_in" not in st.session_state:
     st.session_state["logged_in"] = False
@@ -891,13 +1634,12 @@ if st.session_state["logged_in"]:
                  ("page", "cashier"), ("auto_print", True)):
         st.session_state.setdefault(k, v)
 
+    # الكاشير يشوف الصفحات المسموحة له بس
+    allowed = {k for k, _, admin_only in NAV_PAGES if is_admin() or not admin_only}
+    if st.session_state["page"] not in allowed:
+        st.session_state["page"] = "cashier"
+
     render_top_bar()
-    page = st.session_state["page"]
-    if page == "history":
-        show_history()
-    elif page == "settings":
-        show_settings()
-    else:
-        show_cashier()
+    PAGE_FUNCS.get(st.session_state["page"], show_cashier)()
 else:
     show_login()
