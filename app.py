@@ -13,71 +13,48 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS لتظبيط الشكل النهائي (سلة صغيرة + مربع للفاتورة)
+# كود CSS بسيط جداً عشان مفيش حاجة تتلخبط
 st.markdown("""
     <style>
+        /* إجبار الاتجاه من اليمين لليسار */
         html, body, [class*="css"] {
             direction: rtl;
             text-align: right;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
         }
         
-        .block-container {padding-top: 1rem; padding-bottom: 1rem;}
-
+        /* تكبير خط التبويبات */
         button[data-baseweb="tab"] {
             font-size: 20px !important;
-            font-weight: 900 !important;
-            padding: 12px 20px !important;
-            color: #1f2937 !important;
+            font-weight: bold !important;
         }
 
-        div[data-testid="stHorizontalBlock"] div.stButton > button {
-            height: 90px !important;  
+        /* تصميم أزرار الأصناف فقط (شكل الكروت البيضاء) */
+        div.stButton > button {
+            height: 100px !important;
             width: 100% !important;
-            border-radius: 8px !important;
+            border-radius: 12px !important;
             background-color: #ffffff !important;
-            border: 1px solid #d1d5db !important;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.05) !important;
-            transition: all 0.2s !important;
+            border: 2px solid #e5e7eb !important;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
             white-space: pre-wrap !important; 
-            padding: 5px !important;
         }
         
-        div[data-testid="stHorizontalBlock"] div.stButton > button:hover {
-            border-color: #d32f2f !important;
-            background-color: #fef2f2 !important;
-        }
-        
-        div[data-testid="stHorizontalBlock"] div.stButton > button p {
-            font-size: 16px !important; 
+        /* تنسيق النص جوه الكروت */
+        div.stButton > button p {
+            font-size: 18px !important; 
             font-weight: bold !important;
             color: #1f2937 !important;
             margin: 0;
-            line-height: 1.2;
         }
         
-        div[data-testid="stHorizontalBlock"] div.stButton > button span {
-            font-size: 14px !important; 
+        div.stButton > button span {
+            font-size: 16px !important; 
             font-weight: 900 !important; 
             color: #d32f2f !important; 
         }
 
-        div[data-testid="stHorizontalBlock"] div.stButton > button[kind="secondary"] {
-            height: 30px !important;
-            width: 30px !important;
-            padding: 0 !important;
-            min-height: 30px !important;
-            border-radius: 50% !important;
-            border: 1px solid #ff4b4b !important;
-            color: #ff4b4b !important;
-            background-color: transparent !important;
-            margin-top: 10px;
-        }
-        div[data-testid="stHorizontalBlock"] div.stButton > button[kind="secondary"]:hover {
-            background-color: #ff4b4b !important;
-            color: white !important;
-        }
-
+        /* تصميم المربع الخاص بالفاتورة */
         div[data-testid="stVerticalBlockBorderWrapper"] {
             border: 2px solid #d1d5db;
             border-radius: 12px;
@@ -95,7 +72,7 @@ def make_hashes(password):
     return hashlib.sha256(str.encode(password)).hexdigest()
 
 # ==========================================
-# 3. إعداد قاعدة البيانات
+# 3. إعداد قاعدة البيانات (كل الجداول)
 # ==========================================
 def init_db():
     conn = sqlite3.connect('restaurant.db')
@@ -165,7 +142,7 @@ def show_login_page():
                     st.error("❌ اسم المستخدم أو كلمة المرور غير صحيحة")
 
 # ==========================================
-# 6. شاشة المبيعات
+# 6. شاشة المبيعات (الكاشير)
 # ==========================================
 def show_sales():
     if 'cart' not in st.session_state:
@@ -228,12 +205,13 @@ def show_sales():
                 st.info("السلة فارغة.")
             else:
                 for idx, item in enumerate(st.session_state['cart']):
-                    col_item, col_del = st.columns([4, 1])
+                    col_item, col_del = st.columns([3, 1])
                     with col_item:
                         st.write(f"**{item['item']}**")
                         st.write(f"{item['qty']} × {item['price']:.3f} د.ك")
                     with col_del:
-                        if st.button("🗑️", key=f"del_{idx}", use_container_width=False, type="secondary"):
+                        # زرار حذف عادي جداً عشان مفيش لخبطة
+                        if st.button("حذف", key=f"del_{idx}"):
                             st.session_state['cart'].pop(idx)
                             st.rerun()
                     st.write("---") 
