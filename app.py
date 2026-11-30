@@ -3,7 +3,6 @@ import pandas as pd
 import sqlite3
 import hashlib
 from datetime import datetime
-import streamlit.components.v1 as components
 
 # ==========================================
 # 1. إعدادات الصفحة الأساسية
@@ -14,14 +13,45 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS لتكبير الأزرار وتصغير الفراغات
+# كود CSS: تكبير الكروت، تصغير القائمة، وإخفاء زرار "أضف"
 st.markdown("""
     <style>
         .block-container {padding-top: 2rem; padding-bottom: 1rem;}
         [data-testid="stSidebar"] {width: 220px !important;}
-        
-        /* تنسيق الجدول في السلة */
         [data-testid="stDataFrame"] {direction: rtl;}
+
+        /* تنسيق الكارت */
+        .menu-card {
+            background-color: white;
+            border: 2px solid #e5e7eb;
+            border-radius: 12px;
+            padding: 15px;
+            text-align: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            margin-bottom: -15px; /* عشان يلزق في الزرار اللي تحته */
+            height: 100px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            direction: rtl;
+            position: relative;
+            z-index: 1;
+        }
+        
+        /* إخفاء زرار "أضف" بشكل كامل ولكن يظل شغال */
+        div.stButton > button {
+            background: transparent !important;
+            color: transparent !important;
+            border: none !important;
+            height: 30px !important; /* مساحة صغيرة عشان ميبوظش الشكل */
+            width: 100% !important;
+            position: relative;
+            z-index: 2;
+        }
+        div.stButton > button:hover {
+            border: none !important;
+        }
     </style>
 """, unsafe_allow_html=True)
 
@@ -141,51 +171,34 @@ def show_sales():
     col_menu, col_cart = st.columns([3, 1])
     
     with col_menu:
-        # استخدام الـ Tabs للتنقل بين الفئات
         tabs = st.tabs(list(menu_data.keys()))
         for i, (category, items) in enumerate(menu_data.items()):
             with tabs[i]:
-                # تقسيم الأصناف لشبكة من 3 أعمدة
                 cols = st.columns(3)
                 for index, (item_name, item_price) in enumerate(items.items()):
                     col_index = index % 3
                     with cols[col_index]:
-                        # تصميم الكارت بالكامل بـ HTML
-                        card_html = f"""
-                        <div style="
-                            background-color: white; 
-                            border: 2px solid #e5e7eb; 
-                            border-radius: 12px; 
-                            padding: 15px; 
-                            text-align: center; 
-                            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-                            margin-bottom: 10px;
-                            height: 110px;
-                            display: flex;
-                            flex-direction: column;
-                            justify-content: center;
-                            align-items: center;
-                            direction: rtl;
-                        ">
+                        # عرض الكارت
+                        st.markdown(f"""
+                        <div class="menu-card">
                             <div style="font-size: 20px; font-weight: bold; color: #1f2937; margin-bottom: 8px;">{item_name}</div>
                             <div style="font-size: 18px; font-weight: 900; color: #d32f2f;">{item_price:.3f} د.ك</div>
                         </div>
-                        """
-                        # عرض الكارت
-                        st.markdown(card_html, unsafe_allow_html=True)
+                        """, unsafe_allow_html=True)
                         
-                        # الزرار الشفاف اللي هيشتغل مكان الضغط
-                        # بنخلي الزرار يغطي الكارت عشان يبقى هو اللي بيتضغط
-                        if st.button("أضف", key=f"btn_{item_name}", use_container_width=True):
-                            st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
-                            st.rerun()
-
+                        # الزرار الشفاف (هيظهر كمساحة فاضية تحت الكارت)
+                        st.button("أضف", key=f"btn_{item_name}", use_container_width=True)
+                        # لو الكاشير دوس على الزرار
+                        if st.session_state.get(f"btn_{item_name}"):
+                             st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
+                             st.session_state[f"btn_{item_name}"] = False
+                             st.rerun()
+                        
     with col_cart:
         st.subheader("🛒 السلة")
         if not st.session_state['cart']:
             st.info("السلة فارغة.")
         else:
-            # عرض السلة بشكل مرتب
             for idx, item in enumerate(st.session_state['cart']):
                 col_item, col_qty, col_del = st.columns([3, 1, 1])
                 with col_item:
