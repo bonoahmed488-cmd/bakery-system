@@ -1553,6 +1553,51 @@ def show_reports():
                      column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")})
 
 
+# ---------- النسخة الاحتياطية ----------
+def backup_restore():
+    if not is_admin():
+        return
+    with st.container(border=True):
+        st.markdown("**💾 النسخة الاحتياطية للبيانات**")
+        st.caption("نزّل نسخة من كل البيانات (مبيعات، مشتريات، مصروفات، موظفين، سلف، رواتب، مستخدمين) "
+                   "واحتفظ بيها على جهازك. لو البيانات اتمسحت ارفع آخر نسخة وكل حاجة ترجع زي ما كانت.")
+        conn = get_connection()
+        conn.execute("PRAGMA wal_checkpoint(FULL);")
+        conn.close()
+        with open(DB_PATH, "rb") as f:
+            data = f.read()
+        st.download_button("⬇️ تنزيل نسخة احتياطية الآن", data=data, type="primary",
+                           file_name=f"backup-{datetime.now().strftime('%Y-%m-%d_%H-%M')}.db",
+                           mime="application/octet-stream", use_container_width=True)
+
+        up = st.file_uploader("⬆️ استرجاع من نسخة احتياطية (ملف .db)", type=["db"], key="restore_up")
+        if up is not None:
+            st.warning("الاسترجاع هيستبدل كل البيانات الحالية بالبيانات اللي في الملف.")
+            if st.button("تأكيد الاسترجاع", key="restore_btn"):
+                raw = up.getvalue()
+                tmp = DB_PATH + ".restore"
+                with open(tmp, "wb") as f:
+                    f.write(raw)
+                try:
+                    t = sqlite3.connect(tmp)
+                    tables = {r[0] for r in t.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                    t.close()
+                    if not {"users", "sales"} <= tables:
+                        raise ValueError("bad file")
+                except Exception:
+                    os.remove(tmp)
+                    st.error("الملف ده مش نسخة احتياطية من البرنامج.")
+                else:
+                    for ext in ("-wal", "-shm"):
+                        if os.path.exists(DB_PATH + ext):
+                            os.remove(DB_PATH + ext)
+                    os.replace(tmp, DB_PATH)
+                    init_db()
+                    init_more_tables()
+                    st.success("تم استرجاع البيانات ✅")
+                    st.rerun()
+
+
 # ---------- المستخدمين (للمدير) ----------
 def manage_users():
     if st.session_state.get("role") != "مدير":
@@ -1619,7 +1664,7 @@ PAGE_FUNCS = {
     "expenses": lambda: show_expenses(),
     "staff": lambda: show_staff(),
     "reports": lambda: show_reports(),
-    "settings": lambda: (show_settings(), manage_users()),
+    "settings": lambda: (show_settings(), backup_restore(), manage_users()),
 }
 
 
