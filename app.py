@@ -1066,6 +1066,10 @@ st.markdown("""
     .st-key-otype label[data-testid="stRadioOption"] { width: 100%; justify-content: center; border-radius: 9px; padding: 6px 0;
         background: #f1f5f9; margin: 0 !important; }
     .st-key-otype label[data-testid="stRadioOption"] > div > div:first-child { display: none; }
+    .st-key-otype label[data-testid="stRadioOption"] { display: flex !important; margin: 0 !important; }
+    .st-key-otype label[data-testid="stRadioOption"] > div { width: 100%; display: flex; justify-content: center; margin: 0 !important; }
+    .st-key-otype label[data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] { width: 100%; text-align: center; margin: 0 !important; padding: 0 !important; }
+    .st-key-otype label[data-testid="stRadioOption"] p { text-align: center; margin: 0 !important; }
     .st-key-otype label[data-testid="stRadioOption"][data-selected="true"] { background: #0f172a; }
     .st-key-otype label[data-testid="stRadioOption"][data-selected="true"] p { color: #fff !important; }
     .st-key-otype label[data-testid="stRadioOption"] p { font-weight: 800 !important; font-size: 14px !important; }
