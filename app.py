@@ -20,40 +20,8 @@ st.markdown("""
         .block-container {padding-top: 2rem; padding-bottom: 1rem;}
         [data-testid="stSidebar"] {width: 220px !important;}
         
-        /* تصميم الكارت (الزرار) */
-        .menu-card {
-            background-color: #ffffff;
-            border: 1px solid #e5e7eb;
-            border-radius: 12px;
-            padding: 15px 10px;
-            text-align: center;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-            cursor: pointer;
-            transition: all 0.2s ease;
-            height: 100px; /* ارتفاع ثابت للكارت */
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            margin-bottom: 10px;
-        }
-        .menu-card:hover {
-            border-color: #d32f2f;
-            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-            transform: translateY(-2px);
-        }
-        .item-name {
-            font-size: 18px;
-            font-weight: bold;
-            color: #1f2937;
-            margin-bottom: 5px;
-            line-height: 1.2;
-        }
-        .item-price {
-            font-size: 16px;
-            font-weight: 900;
-            color: #d32f2f;
-        }
+        /* تنسيق الجدول في السلة */
+        [data-testid="stDataFrame"] {direction: rtl;}
     </style>
 """, unsafe_allow_html=True)
 
@@ -173,24 +141,42 @@ def show_sales():
     col_menu, col_cart = st.columns([3, 1])
     
     with col_menu:
+        # استخدام الـ Tabs للتنقل بين الفئات
         tabs = st.tabs(list(menu_data.keys()))
         for i, (category, items) in enumerate(menu_data.items()):
             with tabs[i]:
+                # تقسيم الأصناف لشبكة من 3 أعمدة
                 cols = st.columns(3)
                 for index, (item_name, item_price) in enumerate(items.items()):
                     col_index = index % 3
                     with cols[col_index]:
-                        # استخدام HTML لتصميم الكارت
-                        button_html = f"""
-                            <div class="menu-card">
-                                <div class="item-name">{item_name}</div>
-                                <div class="item-price">{item_price:.3f} د.ك</div>
-                            </div>
+                        # تصميم الكارت بالكامل بـ HTML
+                        card_html = f"""
+                        <div style="
+                            background-color: white; 
+                            border: 2px solid #e5e7eb; 
+                            border-radius: 12px; 
+                            padding: 15px; 
+                            text-align: center; 
+                            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+                            margin-bottom: 10px;
+                            height: 110px;
+                            display: flex;
+                            flex-direction: column;
+                            justify-content: center;
+                            align-items: center;
+                            direction: rtl;
+                        ">
+                            <div style="font-size: 20px; font-weight: bold; color: #1f2937; margin-bottom: 8px;">{item_name}</div>
+                            <div style="font-size: 18px; font-weight: 900; color: #d32f2f;">{item_price:.3f} د.ك</div>
+                        </div>
                         """
-                        st.markdown(button_html, unsafe_allow_html=True)
+                        # عرض الكارت
+                        st.markdown(card_html, unsafe_allow_html=True)
                         
-                        # زر خفي عشان الكاشير يدوس عليه
-                        if st.button(f"إضافة {item_name}", key=f"btn_{item_name}", use_container_width=True):
+                        # الزرار الشفاف اللي هيشتغل مكان الضغط
+                        # بنخلي الزرار يغطي الكارت عشان يبقى هو اللي بيتضغط
+                        if st.button("أضف", key=f"btn_{item_name}", use_container_width=True):
                             st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
                             st.rerun()
 
@@ -199,30 +185,33 @@ def show_sales():
         if not st.session_state['cart']:
             st.info("السلة فارغة.")
         else:
-            df_cart = pd.DataFrame(st.session_state['cart'])
-            df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
-            df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
-            
-            st.dataframe(df_grouped[['item', 'qty', 'total']], use_container_width=True, hide_index=True)
-            
-            total_bill = df_grouped['total'].sum()
+            # عرض السلة بشكل مرتب
+            for idx, item in enumerate(st.session_state['cart']):
+                col_item, col_qty, col_del = st.columns([3, 1, 1])
+                with col_item:
+                    st.write(f"**{item['item']}**")
+                with col_qty:
+                    st.write(f"{item['qty']} × {item['price']:.3f}")
+                with col_del:
+                    # زرار الحذف
+                    if st.button("❌", key=f"del_{idx}"):
+                        st.session_state['cart'].pop(idx)
+                        st.rerun()
+                
+            total_bill = sum(item['price'] * item['qty'] for item in st.session_state['cart'])
             st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
             
             if st.button("✅ حفظ الفاتورة", use_container_width=True, type="primary"):
                 conn = sqlite3.connect('restaurant.db')
                 c = conn.cursor()
-                for _, row in df_grouped.iterrows():
+                for item in st.session_state['cart']:
                     c.execute("INSERT INTO sales (date, item, price, qty, total, user) VALUES (?, ?, ?, ?, ?, ?)",
-                              (datetime.now().strftime("%Y-%m-%d %H:%M"), row['item'], row['price'], row['qty'], row['total'], st.session_state['username']))
+                              (datetime.now().strftime("%Y-%m-%d %H:%M"), item['item'], item['price'], item['qty'], item['price'] * item['qty'], st.session_state['username']))
                 conn.commit()
                 conn.close()
                 
                 st.success("تم الحفظ!")
                 st.session_state['cart'] = [] 
-                st.rerun()
-                
-            if st.button("🗑️ إلغاء الفاتورة", use_container_width=True):
-                st.session_state['cart'] = []
                 st.rerun()
 
 # ==========================================
