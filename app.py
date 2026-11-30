@@ -13,66 +13,6 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS لضبط الشكل النهائي
-st.markdown("""
-    <style>
-        /* إجبار الاتجاه من اليمين لليسار */
-        html, body, [class*="css"] {
-            direction: rtl;
-            text-align: right;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-        }
-        
-        .block-container {padding-top: 1rem; padding-bottom: 1rem;}
-
-        /* تكبير خط التبويبات (المشلتت، اللحوم...) */
-        button[data-baseweb="tab"] {
-            font-size: 22px !important;
-            font-weight: 900 !important;
-            padding: 15px 25px !important;
-            color: #1f2937 !important;
-        }
-
-        /* تصميم أزرار الأصناف (الكروت البيضاء) */
-        div[data-testid="stHorizontalBlock"] div.stButton > button {
-            height: 120px !important;
-            width: 100% !important;
-            border-radius: 12px !important;
-            background-color: #ffffff !important;
-            border: 2px solid #e5e7eb !important;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
-            transition: all 0.2s !important;
-            white-space: normal !important;
-        }
-        
-        div[data-testid="stHorizontalBlock"] div.stButton > button:hover {
-            border-color: #d32f2f !important;
-            background-color: #fef2f2 !important;
-        }
-        
-        /* تنسيق النص جوه أزرار الأصناف */
-        div[data-testid="stHorizontalBlock"] div.stButton > button p {
-            font-size: 20px !important; 
-            font-weight: bold !important;
-            color: #1f2937 !important;
-            margin: 0;
-        }
-        
-        div[data-testid="stHorizontalBlock"] div.stButton > button span {
-            font-size: 20px !important; 
-            font-weight: 900 !important; 
-            color: #d32f2f !important; 
-        }
-
-        /* تنسيق الجدول */
-        [data-testid="stTable"], [data-testid="stDataFrame"] {
-            direction: rtl !important;
-            text-align: right !important;
-            width: 100% !important;
-        }
-    </style>
-""", unsafe_allow_html=True)
-
 # ==========================================
 # 2. دالة تشفير كلمات المرور
 # ==========================================
@@ -80,23 +20,38 @@ def make_hashes(password):
     return hashlib.sha256(str.encode(password)).hexdigest()
 
 # ==========================================
-# 3. إعداد قاعدة البيانات
+# 3. إعداد قاعدة البيانات (كل الجداول)
 # ==========================================
 def init_db():
     conn = sqlite3.connect('restaurant.db')
     c = conn.cursor()
     
+    # جدول المستخدمين
     c.execute('''CREATE TABLE IF NOT EXISTS users(
             username TEXT PRIMARY KEY, password TEXT, role TEXT)''')
     
+    # إضافة الحسابات الافتراضية
     c.execute("SELECT * FROM users WHERE username='admin'")
     if not c.fetchone():
         c.execute("INSERT INTO users VALUES (?,?,?)", ('admin', make_hashes('admin123'), 'مدير'))
         c.execute("INSERT INTO users VALUES (?,?,?)", ('cashier', make_hashes('123456'), 'كاشير'))
         c.execute("INSERT INTO users VALUES (?,?,?)", ('accountant', make_hashes('123456'), 'محاسب'))
     
+    # جدول المبيعات
     c.execute('''CREATE TABLE IF NOT EXISTS sales(
             id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item TEXT, price REAL, qty INTEGER, total REAL, user TEXT)''')
+            
+    # جدول المشتريات
+    c.execute('''CREATE TABLE IF NOT EXISTS purchases(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, supplier TEXT, item TEXT, amount REAL, notes TEXT)''')
+
+    # جدول المصروفات
+    c.execute('''CREATE TABLE IF NOT EXISTS expenses(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, category TEXT, amount REAL, notes TEXT)''')
+
+    # جدول الرواتب
+    c.execute('''CREATE TABLE IF NOT EXISTS salaries(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT, employee TEXT, basic REAL, allowances REAL, deductions REAL, net REAL)''')
     
     conn.commit()
     conn.close()
@@ -141,7 +96,7 @@ def show_login_page():
                     st.error("❌ اسم المستخدم أو كلمة المرور غير صحيحة")
 
 # ==========================================
-# 6. شاشة المبيعات
+# 6. شاشة المبيعات (الكاشير)
 # ==========================================
 def show_sales():
     if 'cart' not in st.session_state:
@@ -179,17 +134,6 @@ def show_sales():
         }
     }
     
-    # الشريط العلوي (اسم الكاشير + خروج)
-    col_user, col_logout = st.columns([8, 1])
-    with col_user:
-        st.markdown(f"### مرحباً، {st.session_state['username']} 👋")
-    with col_logout:
-        if st.button("🚪 خروج"):
-            st.session_state.clear()
-            st.rerun()
-    
-    st.write("---")
-    
     col_menu, col_cart = st.columns([3, 1])
     
     with col_menu:
@@ -213,30 +157,20 @@ def show_sales():
         if not st.session_state['cart']:
             st.info("السلة فارغة.")
         else:
-            # عرض السلة في جدول
-            df_cart = pd.DataFrame(st.session_state['cart'])
-            df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
-            df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
-            
-            # عرض الجدول
-            st.table(df_grouped[['item', 'qty', 'total']])
-            
-            total_bill = df_grouped['total'].sum()
-            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
-            
-            # أزرار الحذف (سلة المهملات الصغيرة)
-            st.write("**لحذف صنف، اضغط على السلة 🗑️:**")
-            for i, item in enumerate(st.session_state['cart']):
-                col_name, col_del = st.columns([4, 1])
-                with col_name:
-                    st.write(f"{item['item']}")
+            for idx, item in enumerate(st.session_state['cart']):
+                col_item, col_qty, col_del = st.columns([3, 1, 1])
+                with col_item:
+                    st.write(f"**{item['item']}**")
+                with col_qty:
+                    st.write(f"{item['qty']} × {item['price']:.3f}")
                 with col_del:
-                    # سلة المهملات الصغيرة (🗑️)
-                    if st.button("🗑️", key=f"del_{i}"):
-                        st.session_state['cart'].pop(i)
+                    if st.button("🗑️", key=f"del_{idx}"):
+                        st.session_state['cart'].pop(idx)
                         st.rerun()
             
             st.write("---")
+            total_bill = sum(item['price'] * item['qty'] for item in st.session_state['cart'])
+            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
             
             if st.button("✅ تأكيد وحفظ الفاتورة", use_container_width=True, type="primary"):
                 conn = sqlite3.connect('restaurant.db')
@@ -256,13 +190,168 @@ def show_sales():
                 st.rerun()
 
 # ==========================================
-# 7. الشاشة الرئيسية
+# 7. شاشة المشتريات
 # ==========================================
-def show_main_app():
-    show_sales()
+def show_purchases():
+    st.title("📦 المشتريات (المواد الخام)")
+    with st.form("purchase_form"):
+        col1, col2 = st.columns(2)
+        with col1:
+            supplier = st.text_input("اسم المورد")
+            item = st.text_input("اسم المادة")
+        with col2:
+            amount = st.number_input("المبلغ الإجمالي (د.ك)", min_value=0.000, step=0.100)
+            notes = st.text_input("ملاحظات (اختياري)")
+        
+        if st.form_submit_button("➕ حفظ المشتريات", use_container_width=True):
+            conn = sqlite3.connect('restaurant.db')
+            c = conn.cursor()
+            c.execute("INSERT INTO purchases (date, supplier, item, amount, notes) VALUES (?, ?, ?, ?, ?)",
+                      (datetime.now().strftime("%Y-%m-%d"), supplier, item, amount, notes))
+            conn.commit()
+            conn.close()
+            st.success("تم حفظ المشتريات بنجاح!")
+    
+    st.write("---")
+    st.subheader("آخر المشتريات")
+    conn = sqlite3.connect('restaurant.db')
+    df = pd.read_sql_query("SELECT date, supplier, item, amount FROM purchases ORDER BY id DESC", conn)
+    st.dataframe(df, use_container_width=True)
+    conn.close()
 
 # ==========================================
-# 8. إدارة حالة التطبيق
+# 8. شاشة المصروفات
+# ==========================================
+def show_expenses():
+    st.title("💸 المصروفات")
+    with st.form("expense_form"):
+        col1, col2 = st.columns(2)
+        with col1:
+            category = st.selectbox("نوع المصروف", ["إيجار", "كهرباء وماء", "غاز", "صيانة", "تسويق", "أخرى"])
+        with col2:
+            amount = st.number_input("المبلغ (د.ك)", min_value=0.000, step=0.100)
+            notes = st.text_input("ملاحظات (اختياري)")
+        
+        if st.form_submit_button("➕ حفظ المصروف", use_container_width=True):
+            conn = sqlite3.connect('restaurant.db')
+            c = conn.cursor()
+            c.execute("INSERT INTO expenses (date, category, amount, notes) VALUES (?, ?, ?, ?)",
+                      (datetime.now().strftime("%Y-%m-%d"), category, amount, notes))
+            conn.commit()
+            conn.close()
+            st.success("تم حفظ المصروف بنجاح!")
+    
+    st.write("---")
+    st.subheader("آخر المصروفات")
+    conn = sqlite3.connect('restaurant.db')
+    df = pd.read_sql_query("SELECT date, category, amount FROM expenses ORDER BY id DESC", conn)
+    st.dataframe(df, use_container_width=True)
+    conn.close()
+
+# ==========================================
+# 9. شاشة الرواتب
+# ==========================================
+def show_salaries():
+    st.title("👨‍🍳 الرواتب")
+    with st.form("salary_form"):
+        col1, col2 = st.columns(2)
+        with col1:
+            month = st.text_input("الشهر (مثال: 2024-05)")
+            employee = st.text_input("اسم الموظف")
+        with col2:
+            basic = st.number_input("الراتب الأساسي (د.ك)", min_value=0.000, step=10.0)
+            allowances = st.number_input("البدلات (د.ك)", min_value=0.000, step=5.0)
+            deductions = st.number_input("الخصومات (د.ك)", min_value=0.000, step=5.0)
+        
+        if st.form_submit_button("➕ حفظ الراتب", use_container_width=True):
+            net = basic + allowances - deductions
+            conn = sqlite3.connect('restaurant.db')
+            c = conn.cursor()
+            c.execute("INSERT INTO salaries (month, employee, basic, allowances, deductions, net) VALUES (?, ?, ?, ?, ?, ?)",
+                      (month, employee, basic, allowances, deductions, net))
+            conn.commit()
+            conn.close()
+            st.success(f"تم حفظ راتب {employee} بصافي {net} د.ك")
+    
+    st.write("---")
+    st.subheader("آخر الرواتب")
+    conn = sqlite3.connect('restaurant.db')
+    df = pd.read_sql_query("SELECT month, employee, net FROM salaries ORDER BY id DESC", conn)
+    st.dataframe(df, use_container_width=True)
+    conn.close()
+
+# ==========================================
+# 10. شاشة التقارير
+# ==========================================
+def show_reports():
+    st.title("📊 التقارير المالية")
+    
+    conn = sqlite3.connect('restaurant.db')
+    
+    # حساب الإجماليات
+    sales_total = pd.read_sql_query("SELECT SUM(total) as total FROM sales", conn).iloc[0]['total'] or 0
+    purchases_total = pd.read_sql_query("SELECT SUM(amount) as total FROM purchases", conn).iloc[0]['total'] or 0
+    expenses_total = pd.read_sql_query("SELECT SUM(amount) as total FROM expenses", conn).iloc[0]['total'] or 0
+    salaries_total = pd.read_sql_query("SELECT SUM(net) as total FROM salaries", conn).iloc[0]['total'] or 0
+    
+    profit = sales_total - (purchases_total + expenses_total + salaries_total)
+    
+    col1, col2 = st.columns(2)
+    with col1:
+        st.metric("💰 إجمالي المبيعات", f"{sales_total:.3f} د.ك")
+        st.metric("💸 إجمالي المصروفات", f"{expenses_total:.3f} د.ك")
+    with col2:
+        st.metric("📦 إجمالي المشتريات", f"{purchases_total:.3f} د.ك")
+        st.metric("👨‍🍳 إجمالي الرواتب", f"{salaries_total:.3f} د.ك")
+        
+    st.write("---")
+    if profit >= 0:
+        st.success(f"### صافي الربح: {profit:.3f} د.ك")
+    else:
+        st.error(f"### صافي الخسارة: {abs(profit):.3f} د.ك")
+        
+    conn.close()
+
+# ==========================================
+# 11. الشاشة الرئيسية والتنقل
+# ==========================================
+def show_main_app():
+    role = st.session_state['role']
+    
+    with st.sidebar:
+        st.markdown(f"### مرحباً، {st.session_state['username']} 👋")
+        st.markdown(f"**الصلاحية:** {role}")
+        st.write("---")
+        
+        # القوائم بناءً على الصلاحية
+        if role == "مدير":
+            page = st.radio("انتقل إلى:", ["المبيعات", "المشتريات", "المصروفات", "الرواتب", "التقارير"])
+        elif role == "كاشير":
+            page = st.radio("انتقل إلى:", ["المبيعات"])
+        elif role == "محاسب":
+            page = st.radio("انتقل إلى:", ["المشتريات", "المصروفات", "الرواتب", "التقارير"])
+        else:
+            page = "الرئيسية"
+            
+        st.write("---")
+        if st.button("🚪 تسجيل الخروج", use_container_width=True):
+            st.session_state.clear()
+            st.rerun()
+
+    # عرض الشاشة المطلوبة
+    if page == "المبيعات":
+        show_sales()
+    elif page == "المشتريات":
+        show_purchases()
+    elif page == "المصروفات":
+        show_expenses()
+    elif page == "الرواتب":
+        show_salaries()
+    elif page == "التقارير":
+        show_reports()
+
+# ==========================================
+# 12. إدارة حالة التطبيق
 # ==========================================
 if 'logged_in' not in st.session_state:
     st.session_state['logged_in'] = False
