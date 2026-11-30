@@ -158,11 +158,194 @@ st.markdown("""
 DB_PATH = "restaurant.db"
 IMAGES_DIR = "images"   # ضع صور الأصناف هنا بنفس اسم الصنف، مثال: images/مشلتت سادة.jpg
 
+# ------------------------------------------------------------------
+# طبقة قاعدة البيانات: لو فيه DATABASE_URL في أسرار Streamlit (Supabase)
+# البرنامج يشتغل على Postgres والبيانات تفضل محفوظة دايماً،
+# ولو مفيش يشتغل على ملف SQLite المحلي زي الأول.
+# ------------------------------------------------------------------
+import re
+import time
+import tempfile
+import numpy as np
+
+
+def _database_url():
+    try:
+        url = st.secrets.get("DATABASE_URL", "")
+    except Exception:
+        url = ""
+    return (url or os.environ.get("DATABASE_URL", "")).strip()
+
+
+DATABASE_URL = _database_url()
+USE_PG = bool(DATABASE_URL)
+
+ALL_TABLES = ["users", "sales", "purchases", "expenses", "employees", "advances", "payroll"]
+
+_RE_USER = re.compile(r'(?<![\w"])user(?![\w"])')
+
+
+def _pg_sql(sql: str) -> str:
+    """يحوّل جملة SQLite لصيغة Postgres."""
+    s = sql
+    s = s.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    s = re.sub(r"\bREAL\b", "DOUBLE PRECISION", s)
+    s = _RE_USER.sub('"user"', s)
+    upsert = ""
+    if re.search(r"INSERT OR IGNORE", s):
+        s = s.replace("INSERT OR IGNORE", "INSERT")
+        upsert = " ON CONFLICT DO NOTHING"
+    elif re.search(r"INSERT OR REPLACE INTO users", s):
+        s = s.replace("INSERT OR REPLACE", "INSERT")
+        upsert = " ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, role=EXCLUDED.role"
+    s = s.replace("%", "%%").replace("?", "%s")
+    return s.rstrip().rstrip(";") + upsert
+
+
+def _pg_params(params):
+    out = []
+    for p in params or ():
+        if isinstance(p, np.generic):
+            p = p.item()
+        elif isinstance(p, pd.Timestamp):
+            p = p.to_pydatetime()
+        if isinstance(p, datetime):
+            p = p.strftime("%Y-%m-%d %H:%M:%S")
+        elif hasattr(p, "isoformat") and not isinstance(p, str):
+            p = p.isoformat()
+        out.append(p)
+    return tuple(out)
+
+
+class _PGCursor:
+    def __init__(self, cur):
+        self._cur = cur
+
+    def execute(self, sql, params=()):
+        self._cur.execute(_pg_sql(sql), _pg_params(params))
+        return self
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    @property
+    def description(self):
+        return self._cur.description
+
+    def __iter__(self):
+        return iter(self._cur.fetchall())
+
+
+class _PGConn:
+    """غلاف بسيط يخلّي اتصال Postgres يتعامل زي sqlite3 في باقي الكود."""
+    is_pg = True
+
+    def __init__(self, pool, raw):
+        self._pool, self._raw = pool, raw
+
+    def cursor(self):
+        return _PGCursor(self._raw.cursor())
+
+    def execute(self, sql, params=()):
+        return self.cursor().execute(sql, params)
+
+    def commit(self):
+        self._raw.commit()
+
+    def rollback(self):
+        self._raw.rollback()
+
+    def close(self):
+        if self._raw is None:
+            return
+        try:
+            if not self._raw.closed:
+                self._raw.rollback()
+            self._pool.putconn(self._raw, close=bool(self._raw.closed))
+        except Exception:
+            pass
+        self._raw = None
+
+
+@st.cache_resource(show_spinner=False)
+def _pg_pool(url: str):
+    from psycopg2.pool import ThreadedConnectionPool
+    kw = {"connect_timeout": 15, "keepalives": 1, "keepalives_idle": 30}
+    if "sslmode=" not in url:
+        kw["sslmode"] = "require"
+    return ThreadedConnectionPool(1, 8, url, **kw)
+
+
+_LAST_USED = {}
+
 
 def get_connection():
-    conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
-    conn.execute("PRAGMA journal_mode=WAL;")
-    return conn
+    if not USE_PG:
+        conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        return conn
+    pool = _pg_pool(DATABASE_URL)
+    for _ in range(3):
+        raw = pool.getconn()
+        idle = time.time() - _LAST_USED.get(id(raw), 0)
+        try:
+            if raw.closed:
+                raise Exception("closed")
+            if idle > 20:          # اتصال قعد فترة: نتأكد إنه لسه شغال
+                with raw.cursor() as cur:
+                    cur.execute("SELECT 1")
+                raw.rollback()
+        except Exception:
+            try:
+                pool.putconn(raw, close=True)
+            except Exception:
+                pass
+            continue
+        _LAST_USED[id(raw)] = time.time()
+        return _PGConn(pool, raw)
+    raise RuntimeError("تعذّر الاتصال بقاعدة البيانات")
+
+
+def read_sql(sql, conn, params=()):
+    if not getattr(conn, "is_pg", False):
+        return pd.read_sql_query(sql, conn, params=params)
+    cur = conn.execute(sql, params)
+    cols = [d[0] for d in cur.description]
+    return pd.DataFrame(cur.fetchall(), columns=cols)
+
+
+def table_columns(conn, table):
+    if getattr(conn, "is_pg", False):
+        rows = conn.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=?", (table,)).fetchall()
+        return {r[0] for r in rows}
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def copy_tables(src, dst, clear=True):
+    """ينسخ كل جداول البرنامج من قاعدة لقاعدة (للنسخ الاحتياطي والنقل)."""
+    for t in ALL_TABLES:
+        try:
+            src_cols = table_columns(src, t)
+        except Exception:
+            continue
+        if not src_cols:
+            continue
+        cols = [c for c in table_columns(dst, t) if c in src_cols]
+        if not cols:
+            continue
+        qcols = ", ".join(f'"{c}"' for c in cols)
+        rows = src.execute(f"SELECT {qcols} FROM {t}").fetchall()
+        if clear:
+            dst.execute(f"DELETE FROM {t}")
+        ph = ", ".join("?" for _ in cols)
+        cur = dst.cursor()
+        for r in rows:
+            cur.execute(f"INSERT INTO {t} ({qcols}) VALUES ({ph})", tuple(r))
+        if getattr(dst, "is_pg", False) and "id" in cols:
+            dst.execute(f"SELECT setval(pg_get_serial_sequence('{t}', 'id'), COALESCE((SELECT MAX(id) FROM {t}), 0) + 1, false)")
 
 
 # ==========================================
@@ -172,42 +355,101 @@ def make_hashes(password: str) -> str:
     return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 
+SCHEMA_SQL = [
+    """CREATE TABLE IF NOT EXISTS users(
+            username TEXT PRIMARY KEY, password TEXT, role TEXT)""",
+    """CREATE TABLE IF NOT EXISTS sales(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            receipt_no TEXT, date TEXT, item TEXT, price REAL, qty INTEGER,
+            total REAL, payment_method TEXT, user TEXT)""",
+    """CREATE TABLE IF NOT EXISTS purchases(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT, supplier TEXT, item TEXT, qty REAL, unit TEXT,
+            unit_price REAL, total REAL, payment_method TEXT, notes TEXT, user TEXT)""",
+    """CREATE TABLE IF NOT EXISTS expenses(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT, category TEXT, description TEXT, amount REAL,
+            payment_method TEXT, user TEXT)""",
+    """CREATE TABLE IF NOT EXISTS employees(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT, job TEXT, phone TEXT, base_salary REAL,
+            start_date TEXT, active INTEGER DEFAULT 1)""",
+    """CREATE TABLE IF NOT EXISTS advances(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER, date TEXT, amount REAL, notes TEXT, user TEXT,
+            settled_month TEXT)""",
+    """CREATE TABLE IF NOT EXISTS payroll(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            employee_id INTEGER, month TEXT, base_salary REAL, bonus REAL,
+            deductions REAL, advances_deducted REAL, net REAL, paid_date TEXT, user TEXT,
+            UNIQUE(employee_id, month))""",
+]
+
+
+def create_schema(conn):
+    for ddl in SCHEMA_SQL:
+        conn.execute(ddl)
+
+
+def _migrate_local_sqlite_to_pg(conn):
+    """أول مرة يشتغل على Supabase: لو فيه ملف restaurant.db فيه بيانات وقاعدة Supabase فاضية، ننقلها تلقائياً."""
+    if not os.path.exists(DB_PATH):
+        return
+    n = sum(conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+            for t in ("sales", "purchases", "expenses", "employees"))
+    if n:
+        return
+    src_db = sqlite3.connect(DB_PATH)
+    try:
+        local_n = sum(src_db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                      for t in ("sales", "purchases", "expenses", "employees")
+                      if t in table_columns_names(src_db))
+        if local_n:
+            copy_tables(src_db, conn)
+    finally:
+        src_db.close()
+
+
+def table_columns_names(sqlite_conn):
+    return {r[0] for r in sqlite_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
 def init_db():
     conn = get_connection()
-    c = conn.cursor()
+    try:
+        create_schema(conn)
+        c = conn.cursor()
+        c.execute("SELECT 1 FROM users WHERE username='cashier'")
+        if not c.fetchone():
+            c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("admin", make_hashes("admin123"), "مدير"))
+            c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("cashier", make_hashes("123456"), "كاشير"))
+            c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("accountant", make_hashes("123456"), "محاسب"))
 
-    c.execute("""CREATE TABLE IF NOT EXISTS users(
-            username TEXT PRIMARY KEY, password TEXT, role TEXT)""")
-
-    c.execute("SELECT 1 FROM users WHERE username='cashier'")
-    if not c.fetchone():
-        c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("admin", make_hashes("admin123"), "مدير"))
-        c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("cashier", make_hashes("123456"), "كاشير"))
-        c.execute("INSERT OR IGNORE INTO users VALUES (?,?,?)", ("accountant", make_hashes("123456"), "محاسب"))
-
-    c.execute("""CREATE TABLE IF NOT EXISTS sales(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            receipt_no TEXT,
-            date TEXT,
-            item TEXT,
-            price REAL,
-            qty INTEGER,
-            total REAL,
-            payment_method TEXT,
-            user TEXT)""")
-
-    c.execute("PRAGMA table_info(sales)")
-    existing_cols = {row[1] for row in c.fetchall()}
-    if "receipt_no" not in existing_cols:
-        c.execute("ALTER TABLE sales ADD COLUMN receipt_no TEXT DEFAULT ''")
-    if "payment_method" not in existing_cols:
-        c.execute("ALTER TABLE sales ADD COLUMN payment_method TEXT DEFAULT 'كاش'")
-
-    conn.commit()
-    conn.close()
+        existing_cols = table_columns(conn, "sales")
+        if "receipt_no" not in existing_cols:
+            c.execute("ALTER TABLE sales ADD COLUMN receipt_no TEXT DEFAULT ''")
+        if "payment_method" not in existing_cols:
+            c.execute("ALTER TABLE sales ADD COLUMN payment_method TEXT DEFAULT 'كاش'")
+        if USE_PG:
+            _migrate_local_sqlite_to_pg(conn)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
-init_db()
+@st.cache_resource(show_spinner=False)
+def _init_db_once(key):
+    init_db()
+    return True
+
+
+if USE_PG:
+    _init_db_once(DATABASE_URL)   # على Supabase: نجهّز الجداول مرة واحدة بس
+else:
+    init_db()
 
 
 def login_user(username: str, password: str):
@@ -675,7 +917,7 @@ def save_invoice_to_db(payment_method: str, auto_print: bool = True):
 
 def load_invoice_from_db(receipt_no: str):
     conn = get_connection()
-    df = pd.read_sql_query(
+    df = read_sql(
         "SELECT date, item, price, qty, total, payment_method, user FROM sales WHERE receipt_no=? ORDER BY id",
         conn, params=(receipt_no,)
     )
@@ -755,7 +997,7 @@ def render_printable_receipt(invoice: dict, auto_open: bool = False):
 def get_today_totals():
     today_str = datetime.now().strftime("%Y-%m-%d")
     conn = get_connection()
-    df = pd.read_sql_query(
+    df = read_sql(
         "SELECT receipt_no, total FROM sales WHERE substr(date, 1, 10) = ?",
         conn, params=(today_str,)
     )
@@ -1045,7 +1287,7 @@ def show_history():
         d_to = st.date_input("إلى تاريخ", value=datetime.now().date())
 
     conn = get_connection()
-    df = pd.read_sql_query(
+    df = read_sql(
         """SELECT receipt_no, date, item, price, qty, total, payment_method, user
            FROM sales WHERE substr(date, 1, 10) BETWEEN ? AND ? ORDER BY id DESC""",
         conn, params=(str(d_from), str(d_to))
@@ -1122,29 +1364,10 @@ def show_settings():
 # 10. باقي النظام: المشتريات، المصروفات، الموظفين، السلف، الرواتب، التقارير
 # ==========================================
 def init_more_tables():
+    if USE_PG:
+        return
     conn = get_connection()
-    c = conn.cursor()
-    c.execute("""CREATE TABLE IF NOT EXISTS purchases(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT, supplier TEXT, item TEXT, qty REAL, unit TEXT,
-            unit_price REAL, total REAL, payment_method TEXT, notes TEXT, user TEXT)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS expenses(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT, category TEXT, description TEXT, amount REAL,
-            payment_method TEXT, user TEXT)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS employees(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT, job TEXT, phone TEXT, base_salary REAL,
-            start_date TEXT, active INTEGER DEFAULT 1)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS advances(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            employee_id INTEGER, date TEXT, amount REAL, notes TEXT, user TEXT,
-            settled_month TEXT)""")
-    c.execute("""CREATE TABLE IF NOT EXISTS payroll(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            employee_id INTEGER, month TEXT, base_salary REAL, bonus REAL,
-            deductions REAL, advances_deducted REAL, net REAL, paid_date TEXT, user TEXT,
-            UNIQUE(employee_id, month))""")
+    create_schema(conn)
     conn.commit()
     conn.close()
 
@@ -1163,7 +1386,7 @@ def is_admin() -> bool:
 
 def q_df(sql: str, params=()) -> pd.DataFrame:
     conn = get_connection()
-    df = pd.read_sql_query(sql, conn, params=params)
+    df = read_sql(sql, conn, params=params)
     conn.close()
     return df
 
@@ -1554,18 +1777,44 @@ def show_reports():
 
 
 # ---------- النسخة الاحتياطية ----------
+def make_backup_bytes() -> bytes:
+    """ملف .db (SQLite) فيه كل البيانات، سواء البرنامج شغال على Supabase أو SQLite."""
+    if not USE_PG:
+        conn = get_connection()
+        conn.execute("PRAGMA wal_checkpoint(FULL);")
+        conn.close()
+        with open(DB_PATH, "rb") as f:
+            return f.read()
+    fd, tmp = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        dst = sqlite3.connect(tmp)
+        create_schema(dst)
+        src_conn = get_connection()
+        try:
+            copy_tables(src_conn, dst)
+        finally:
+            src_conn.close()
+        dst.commit()
+        dst.close()
+        with open(tmp, "rb") as f:
+            return f.read()
+    finally:
+        os.remove(tmp)
+
+
 def backup_restore():
     if not is_admin():
         return
     with st.container(border=True):
         st.markdown("**💾 النسخة الاحتياطية للبيانات**")
+        if USE_PG:
+            st.success("البيانات محفوظة على Supabase ✅ ومش هتتمسح لو الموقع اتقفل أو اتحدّث.")
+        else:
+            st.warning("البيانات لسه محفوظة على الموقع نفسه وممكن تتمسح. نزّل نسخة احتياطية كل يوم.")
         st.caption("نزّل نسخة من كل البيانات (مبيعات، مشتريات، مصروفات، موظفين، سلف، رواتب، مستخدمين) "
                    "واحتفظ بيها على جهازك. لو البيانات اتمسحت ارفع آخر نسخة وكل حاجة ترجع زي ما كانت.")
-        conn = get_connection()
-        conn.execute("PRAGMA wal_checkpoint(FULL);")
-        conn.close()
-        with open(DB_PATH, "rb") as f:
-            data = f.read()
+        data = make_backup_bytes()
         st.download_button("⬇️ تنزيل نسخة احتياطية الآن", data=data, type="primary",
                            file_name=f"backup-{datetime.now().strftime('%Y-%m-%d_%H-%M')}.db",
                            mime="application/octet-stream", use_container_width=True)
@@ -1588,14 +1837,34 @@ def backup_restore():
                     os.remove(tmp)
                     st.error("الملف ده مش نسخة احتياطية من البرنامج.")
                 else:
-                    for ext in ("-wal", "-shm"):
-                        if os.path.exists(DB_PATH + ext):
-                            os.remove(DB_PATH + ext)
-                    os.replace(tmp, DB_PATH)
-                    init_db()
-                    init_more_tables()
-                    st.success("تم استرجاع البيانات ✅")
-                    st.rerun()
+                    ok = True
+                    if USE_PG:
+                        src_db = sqlite3.connect(tmp)
+                        conn = get_connection()
+                        try:
+                            copy_tables(src_db, conn)
+                            conn.commit()
+                        except Exception:
+                            conn.rollback()
+                            ok = False
+                        finally:
+                            conn.close()
+                            src_db.close()
+                            os.remove(tmp)
+                    else:
+                        for ext in ("-wal", "-shm"):
+                            if os.path.exists(DB_PATH + ext):
+                                os.remove(DB_PATH + ext)
+                        os.replace(tmp, DB_PATH)
+                        init_db()
+                        init_more_tables()
+                    if ok:
+                        st.session_state["restore_done"] = True
+                        st.rerun()
+                    else:
+                        st.error("حصلت مشكلة أثناء الاسترجاع، البيانات الحالية ما اتغيرتش.")
+        if st.session_state.pop("restore_done", False):
+            st.success("تم استرجاع البيانات ✅")
 
 
 # ---------- المستخدمين (للمدير) ----------
