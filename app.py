@@ -13,22 +13,51 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS لتكبير الخطوط، عكس الاتجاه، وتكبير التبويبات
+# كود CSS: تصميم القائمة الجانبية + تصميم أزرار الأصناف فقط
 st.markdown("""
     <style>
-        .block-container {padding-top: 2rem; padding-bottom: 1rem;}
-        [data-testid="stSidebar"] {width: 220px !important;}
+        /* إجبار الاتجاه من اليمين لليسار */
+        html, body, [class*="css"] {
+            direction: rtl;
+            text-align: right;
+        }
         
+        .block-container {padding-top: 2rem; padding-bottom: 1rem; padding-left: 1rem; padding-right: 1rem;}
+        
+        /* تصغير القائمة الجانبية جداً عشان نسيب مساحة */
+        [data-testid="stSidebar"] {
+            width: 200px !important; 
+            min-width: 200px !important;
+            direction: rtl;
+            background-color: #f8f9fa;
+        }
+        
+        /* تصغير الكلام اللي جوه القائمة الجانبية */
+        [data-testid="stSidebar"] * {
+            font-size: 14px !important;
+        }
+        
+        /* تصغير أزرار القائمة الجانبية (زرار الخروج واختيار الصفحات) */
+        [data-testid="stSidebar"] div.stButton > button {
+            height: 40px !important;
+            font-size: 14px !important;
+            padding: 5px !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+            background-color: transparent !important;
+            border: 1px solid #d1d5db !important;
+        }
+
         /* تكبير خط التبويبات (المشلتت، اللحوم...) */
         button[data-baseweb="tab"] {
             font-size: 20px !important;
             font-weight: bold !important;
-            padding: 10px 20px !important;
+            padding: 10px 15px !important;
         }
 
-        /* تكبير الأزرار وتخليها شكل كروت أبيض */
-        div.stButton > button {
-            height: 100px !important;
+        /* تصميم أزرار الأصناف (الكروت) في الشاشة الرئيسية فقط */
+        div[data-testid="stHorizontalBlock"] div.stButton > button {
+            height: 110px !important;
             width: 100% !important;
             border-radius: 12px !important;
             background-color: #ffffff !important;
@@ -37,23 +66,30 @@ st.markdown("""
             transition: all 0.2s !important;
         }
         
-        div.stButton > button:hover {
+        div[data-testid="stHorizontalBlock"] div.stButton > button:hover {
             border-color: #d32f2f !important;
             background-color: #fef2f2 !important;
         }
         
-        /* تنسيق النص جوه الزرار */
-        div.stButton > button p {
-            font-size: 18px !important; 
+        /* تنسيق النص جوه أزرار الأصناف */
+        div[data-testid="stHorizontalBlock"] div.stButton > button p {
+            font-size: 20px !important; 
             font-weight: bold !important;
             color: #1f2937 !important;
-            margin-bottom: 5px !important;
+            margin: 0;
         }
         
-        div.stButton > button span {
-            font-size: 18px !important; 
+        div[data-testid="stHorizontalBlock"] div.stButton > button span {
+            font-size: 20px !important; 
             font-weight: 900 !important; 
             color: #d32f2f !important; 
+        }
+
+        /* تنسيق الجدول */
+        [data-testid="stTable"], [data-testid="stDataFrame"] {
+            direction: rtl !important;
+            text-align: right !important;
+            width: 100% !important;
         }
     </style>
 """, unsafe_allow_html=True)
@@ -174,12 +210,8 @@ def show_sales():
     col_menu, col_cart = st.columns([3, 1])
     
     with col_menu:
-        # عكس ترتيب التبويبات عشان تبدأ من اليمين
-        reversed_categories = list(reversed(list(menu_data.keys())))
-        tabs = st.tabs(reversed_categories)
-        
-        for i, category in enumerate(reversed_categories):
-            items = menu_data[category]
+        tabs = st.tabs(list(menu_data.keys()))
+        for i, (category, items) in enumerate(menu_data.items()):
             with tabs[i]:
                 cols = st.columns(3)
                 reversed_cols = list(reversed(cols)) 
@@ -198,23 +230,27 @@ def show_sales():
         if not st.session_state['cart']:
             st.info("السلة فارغة.")
         else:
-            # عرض السلة صنف صنف مع زرار حذف
-            for idx, item in enumerate(st.session_state['cart']):
-                c1, c2, c3 = st.columns([2, 2, 1])
-                with c1:
-                    st.write(f"**{item['item']}**")
-                with c2:
-                    st.write(f"{item['price']:.3f} د.ك")
-                with c3:
-                    if st.button("❌", key=f"del_{idx}"):
-                        st.session_state['cart'].pop(idx)
+            df_cart = pd.DataFrame(st.session_state['cart'])
+            df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
+            df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
+            
+            st.table(df_grouped[['item', 'qty', 'total']])
+            
+            total_bill = df_grouped['total'].sum()
+            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
+            
+            # أزرار إلغاء الأصناف
+            st.write("**لإلغاء صنف، اضغط عليه:**")
+            del_cols = st.columns(2)
+            for i, item in enumerate(st.session_state['cart']):
+                col_idx = i % 2
+                with del_cols[col_idx]:
+                    if st.button(f"❌ إلغاء {item['item']}", key=f"cancel_{i}_{item['item']}"):
+                        st.session_state['cart'].pop(i)
                         st.rerun()
             
             st.write("---")
-            total_bill = sum(item['price'] * item['qty'] for item in st.session_state['cart'])
-            st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
             
-            # زرار الحفظ الكبير
             if st.button("✅ تأكيد وحفظ الفاتورة", use_container_width=True, type="primary"):
                 conn = sqlite3.connect('restaurant.db')
                 c = conn.cursor()
@@ -228,7 +264,6 @@ def show_sales():
                 st.session_state['cart'] = [] 
                 st.rerun()
             
-            # زرار إلغاء الفاتورة كلها
             if st.button("🗑️ إلغاء الفاتورة بالكامل", use_container_width=True):
                 st.session_state['cart'] = []
                 st.rerun()
