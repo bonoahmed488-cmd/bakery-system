@@ -90,6 +90,7 @@ st.markdown("""
             white-space: normal !important;
             height: auto !important;
             min-height: 50px !important;
+            font-size: 14px !important;
         }
 
         /* تنسيق الجدول */
@@ -237,6 +238,7 @@ def show_sales():
         if not st.session_state['cart']:
             st.info("السلة فارغة.")
         else:
+            # عرض السلة في جدول
             df_cart = pd.DataFrame(st.session_state['cart'])
             df_grouped = df_cart.groupby(['item', 'price']).agg({'qty': 'sum'}).reset_index()
             df_grouped['total'] = df_grouped['price'] * df_grouped['qty']
@@ -252,7 +254,8 @@ def show_sales():
             for i, item in enumerate(st.session_state['cart']):
                 col_idx = i % 2
                 with del_cols[col_idx]:
-                    if st.button(f"إلغاء {item['item']} ❌", key=f"cancel_{i}_{item['item']}", use_container_width=True):
+                    # النص هنا واضح ومش هيتقطع
+                    if st.button(f"إلغاء {item['item']}", key=f"cancel_{i}_{item['item']}", use_container_width=True):
                         st.session_state['cart'].pop(i)
                         st.rerun()
             
