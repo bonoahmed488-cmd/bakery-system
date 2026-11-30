@@ -181,7 +181,7 @@ def _database_url():
 DATABASE_URL = _database_url()
 USE_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
-ALL_TABLES = ["users", "sales", "purchases", "expenses", "employees", "advances", "payroll"]
+ALL_TABLES = ["users", "sales", "purchases", "expenses", "employees", "advances", "payroll", "settings"]
 
 _RE_USER = re.compile(r'(?<![\w"])user(?![\w"])')
 
@@ -196,6 +196,9 @@ def _pg_sql(sql: str) -> str:
     if re.search(r"INSERT OR IGNORE", s):
         s = s.replace("INSERT OR IGNORE", "INSERT")
         upsert = " ON CONFLICT DO NOTHING"
+    elif re.search(r"INSERT OR REPLACE INTO settings", s):
+        s = s.replace("INSERT OR REPLACE", "INSERT")
+        upsert = " ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value"
     elif re.search(r"INSERT OR REPLACE INTO users", s):
         s = s.replace("INSERT OR REPLACE", "INSERT")
         upsert = " ON CONFLICT (username) DO UPDATE SET password=EXCLUDED.password, role=EXCLUDED.role"
@@ -362,7 +365,7 @@ SCHEMA_SQL = [
     """CREATE TABLE IF NOT EXISTS sales(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             receipt_no TEXT, date TEXT, item TEXT, price REAL, qty INTEGER,
-            total REAL, payment_method TEXT, user TEXT)""",
+            total REAL, payment_method TEXT, user TEXT, order_type TEXT)""",
     """CREATE TABLE IF NOT EXISTS purchases(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             date TEXT, supplier TEXT, item TEXT, qty REAL, unit TEXT,
@@ -384,6 +387,7 @@ SCHEMA_SQL = [
             employee_id INTEGER, month TEXT, base_salary REAL, bonus REAL,
             deductions REAL, advances_deducted REAL, net REAL, paid_date TEXT, user TEXT,
             UNIQUE(employee_id, month))""",
+    """CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)""",
 ]
 
 
@@ -392,6 +396,8 @@ def create_schema(conn):
         conn.execute(ddl)
     if "invoice_no" not in table_columns(conn, "purchases"):
         conn.execute("ALTER TABLE purchases ADD COLUMN invoice_no TEXT")
+    if "order_type" not in table_columns(conn, "sales"):
+        conn.execute("ALTER TABLE sales ADD COLUMN order_type TEXT")
 
 
 def _migrate_local_sqlite_to_pg(conn):
@@ -904,9 +910,10 @@ def save_invoice_to_db(payment_method: str, auto_print: bool = True):
     for row in cart:
         line_total = round(row["price"] * row["qty"], 3)
         c.execute(
-            """INSERT INTO sales (receipt_no, date, item, price, qty, total, payment_method, user)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (receipt_no, now_str, row["item"], row["price"], row["qty"], line_total, payment_method, cashier_name)
+            """INSERT INTO sales (receipt_no, date, item, price, qty, total, payment_method, user, order_type)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (receipt_no, now_str, row["item"], row["price"], row["qty"], line_total, payment_method, cashier_name,
+             st.session_state.get("order_type", "سفري"))
         )
         items_copy.append({"item": row["item"], "price": row["price"], "qty": row["qty"], "total": line_total})
     conn.commit()
@@ -1120,7 +1127,30 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 CATEGORY_COLORS = ["#ea580c", "#dc2626", "#ca8a04", "#16a34a", "#db2777", "#7c3aed", "#0891b2", "#2563eb"]
-ORDER_TYPES = ["سفري", "محلي", "توصيل"]
+APP_CHANNELS = ["طلبات", "كيتا", "ديليفرو"]
+ORDER_TYPES = ["سفري", "محلي", "توصيل"] + APP_CHANNELS
+
+
+def get_setting(key: str, default: str = "") -> str:
+    try:
+        df = q_df("SELECT value FROM settings WHERE key=?", (key,))
+        return str(df.iloc[0, 0]) if not df.empty else default
+    except Exception:
+        return default
+
+
+def set_setting(key: str, value: str):
+    q_exec("INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)", (key, str(value)))
+
+
+def app_rates() -> dict:
+    out = {}
+    for n in APP_CHANNELS:
+        try:
+            out[n] = float(get_setting(f"comm_{n}", "0") or 0)
+        except ValueError:
+            out[n] = 0.0
+    return out
 
 
 def cat_color(cat: str) -> str:
@@ -1160,6 +1190,15 @@ def payment_dialog():
     cart = st.session_state["cart"]
     total = sum(round(r["price"] * r["qty"], 3) for r in cart)
     st.markdown(f"<div class='due-box'>{total:.3f} د.ك</div>", unsafe_allow_html=True)
+    ot = st.session_state.get("order_type")
+    if ot in APP_CHANNELS:
+        rate = app_rates().get(ot, 0.0)
+        st.info(f"📱 طلب من تطبيق **{ot}**. الدفع بيتم عن طريق التطبيق، والمبلغ هيتحوّل لك بعد خصم عمولة التطبيق"
+                + (f" ({rate:g}% = {total * rate / 100:.3f} د.ك)." if rate else "."))
+        if st.button("✅ تأكيد وحفظ الفاتورة", key="confirm_pay_app", type="primary", use_container_width=True):
+            save_invoice_to_db(f"تطبيق {ot}", auto_print=st.session_state.get("auto_print", True))
+            st.rerun()
+        return
     with st.container(key="paym"):
         method = st.radio("طريقة الدفع", ["💵 كاش", "💳 كي نت (KNET)", "📲 ومض (تحويل)"], horizontal=True, label_visibility="collapsed")
     payment_method = "كاش" if "كاش" in method else ("ومض (تحويل)" if "ومض" in method else "كي نت (KNET)")
@@ -1304,13 +1343,14 @@ def show_history():
         return
     d_from, d_to = str(a), str(b)
 
-    df = q_df("""SELECT receipt_no, date, item, price, qty, total, payment_method, user
+    df = q_df("""SELECT receipt_no, date, item, price, qty, total, payment_method, user, order_type
                  FROM sales WHERE substr(date, 1, 10) BETWEEN ? AND ? ORDER BY id DESC""", (d_from, d_to))
     if df.empty:
         st.info("لا توجد مبيعات في هذه الفترة.")
         return
 
-    invoices = (df.groupby(["receipt_no", "date", "payment_method", "user"], as_index=False)
+    df["order_type"] = df["order_type"].fillna("")
+    invoices = (df.groupby(["receipt_no", "date", "payment_method", "user", "order_type"], as_index=False)
                   .agg(pcs=("qty", "sum"), الإجمالي=("total", "sum"))
                   .sort_values("date", ascending=False))
     total = float(df["total"].sum())
@@ -1319,7 +1359,11 @@ def show_history():
     cash = float(df[df["payment_method"] == "كاش"]["total"].sum())
     knet = float(df[df["payment_method"].astype(str).str.startswith("كي نت")]["total"].sum())
     wamd = float(df[df["payment_method"].astype(str).str.startswith("ومض")]["total"].sum())
-    other = total - cash - knet - wamd
+    rates = app_rates()
+    app_df = df[df["order_type"].isin(APP_CHANNELS)]
+    app_gross = float(app_df["total"].sum())
+    app_comm = float(sum(r["total"] * rates.get(r["order_type"], 0.0) / 100 for _, r in app_df.iterrows()))
+    other = total - cash - knet - wamd - app_gross
     q_s = "SELECT COALESCE(SUM(total),0) FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?"
     q_n = "SELECT COUNT(DISTINCT receipt_no) FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?"
     prev_s, prev_n = _prev_sum(q_s, a, b), _prev_sum(q_n, a, b)
@@ -1330,7 +1374,9 @@ def show_history():
         ("💵 كاش", money(cash), f"<div class='d flat'>{cash / total * 100:.0f}% من المبيعات</div>", "#f59e0b"),
         ("💳 كي نت", money(knet), f"<div class='d flat'>{knet / total * 100:.0f}% من المبيعات</div>", "#8b5cf6"),
         ("📲 ومض (تحويل)", money(wamd), f"<div class='d flat'>{wamd / total * 100:.0f}% من المبيعات</div>", "#0ea5e9"),
-    ] + ([("🏦 أخرى", money(other), f"<div class='d flat'>{other / total * 100:.0f}% من المبيعات</div>", "#64748b")] if other > 0.0005 else []))
+    ] + ([("📱 تطبيقات التوصيل", money(app_gross),
+           f"<div class='d flat'>عمولة {money(app_comm)} · صافي {money(app_gross - app_comm)}</div>", "#ec4899")] if app_gross else [])
+      + ([("🏦 أخرى", money(other), f"<div class='d flat'>{other / total * 100:.0f}% من المبيعات</div>", "#64748b")] if other > 0.0005 else []))
 
     daily_bar_card("📊 المبيعات يومياً", df.assign(d=df["date"].str[:10]), "d", "total", d_from, d_to, REP_COLORS["sales"])
 
@@ -1344,9 +1390,14 @@ def show_history():
     c2.markdown("<div class='rp-card'><h4>🏆 الأصناف الأكثر مبيعاً</h4>" + _hbars_html(
         [(f"{r['item']} ({int(r['q'])} قطعة)", r["t"]) for _, r in top.iterrows()], "#f97316") + "</div>", unsafe_allow_html=True)
 
+    chan = df.assign(ch=df["order_type"].replace("", "غير محدد")).groupby("ch", as_index=False)["total"].sum()
+    cpal = {"سفري": "#f59e0b", "محلي": "#16a34a", "توصيل": "#0ea5e9", "طلبات": "#f97316", "كيتا": "#8b5cf6", "ديليفرو": "#14b8a6"}
+    st.markdown("<div class='rp-card'><h4>🛵 المبيعات حسب نوع الطلب</h4>" + _donut_html(
+        [(r["ch"], r["total"], cpal.get(r["ch"], "#94a3b8")) for _, r in chan.iterrows()], "المبيعات") + "</div>", unsafe_allow_html=True)
+
     st.markdown("#### الفواتير")
     st.dataframe(
-        invoices.rename(columns={"receipt_no": "رقم الفاتورة", "date": "التاريخ",
+        invoices.rename(columns={"receipt_no": "رقم الفاتورة", "date": "التاريخ", "order_type": "نوع الطلب",
                                  "payment_method": "الدفع", "user": "الكاشير", "pcs": "عدد القطع"}),
         use_container_width=True, hide_index=True,
         column_config={"الإجمالي": st.column_config.NumberColumn(format="%.3f")},
@@ -2054,7 +2105,7 @@ def prev_range(a, b):
 
 def kpi_cards(items):
     """items: [(العنوان، النص، html المقارنة، اللون)]"""
-    st.markdown(f"<div class='rp-kpis' style='--cols:{len(items) if len(items) <= 5 else (3 if len(items) == 6 else 4)}'>" + "".join(
+    st.markdown(f"<div class='rp-kpis' style='--cols:{len(items) if len(items) <= 5 else (3 if len(items) in (6, 9) else 4)}'>" + "".join(
         f"<div class='rp-kpi' style='--c:{c}'><div class='l'>{l}</div><div class='n'>{v}</div>{d}</div>" for l, v, d, c in items) + "</div>",
         unsafe_allow_html=True)
 
@@ -2117,7 +2168,10 @@ def _period_totals(d1: str, d2: str) -> dict:
         "sal": one("SELECT COALESCE(SUM(net),0) FROM payroll WHERE paid_date BETWEEN ? AND ?"),
         "adv": one("SELECT COALESCE(SUM(amount),0) FROM advances WHERE date BETWEEN ? AND ? AND notes NOT LIKE 'باقي سلف مرحّل%'"),
     }
-    t["costs"] = t["pur"] + t["exp"] + t["sal"] + t["adv"]
+    rates = app_rates()
+    ch = q_df("SELECT order_type, SUM(total) AS t FROM sales WHERE substr(date,1,10) BETWEEN ? AND ? GROUP BY order_type", (d1, d2))
+    t["comm"] = float(sum(r["t"] * rates.get(r["order_type"], 0.0) / 100 for _, r in ch.iterrows() if r["order_type"] in rates))
+    t["costs"] = t["pur"] + t["exp"] + t["sal"] + t["adv"] + t["comm"]
     t["profit"] = t["sales"] - t["costs"]
     return t
 
@@ -2167,6 +2221,7 @@ def show_reports():
         ("🛍️ متوسط الفاتورة", money(avg_inv), _delta_html(avg_inv, avg_prev), "#14b8a6"),
         ("🛒 المشتريات", money(cur["pur"]), _delta_html(cur["pur"], prev["pur"], good_up=False), REP_COLORS["pur"]),
         ("💸 المصروفات", money(cur["exp"]), _delta_html(cur["exp"], prev["exp"], good_up=False), REP_COLORS["exp"]),
+        ("📱 عمولة التطبيقات", money(cur["comm"]), _delta_html(cur["comm"], prev["comm"], good_up=False), "#ec4899"),
         ("👥 الرواتب", money(cur["sal"]), _delta_html(cur["sal"], prev["sal"], good_up=False), REP_COLORS["sal"]),
         ("🤝 السلف", money(cur["adv"]), _delta_html(cur["adv"], prev["adv"], good_up=False), REP_COLORS["adv"]),
         ("📦 إجمالي التكاليف", money(cur["costs"]), _delta_html(cur["costs"], prev["costs"], good_up=False), "#64748b"),
@@ -2174,7 +2229,10 @@ def show_reports():
     kpi_cards(kp)
 
     # ----- الرسم اليومي -----
-    sales = q_df("SELECT substr(date,1,10) AS d, total FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?", (d_from, d_to))
+    sales = q_df("SELECT substr(date,1,10) AS d, total, order_type FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?", (d_from, d_to))
+    _rt = app_rates()
+    comm_daily = sales.assign(c=[(t * _rt.get(o, 0.0) / 100) if o in _rt else 0.0 for t, o in zip(sales["total"], sales["order_type"])]
+                              ).groupby("d")["c"].sum() if not sales.empty else pd.Series(dtype=float)
     pur = q_df("SELECT date AS d, total FROM purchases WHERE date BETWEEN ? AND ?", (d_from, d_to))
     exp = q_df("SELECT date AS d, amount AS total FROM expenses WHERE date BETWEEN ? AND ?", (d_from, d_to))
     sal = q_df("SELECT paid_date AS d, net AS total FROM payroll WHERE paid_date BETWEEN ? AND ?", (d_from, d_to))
@@ -2183,7 +2241,8 @@ def show_reports():
     for name, df in (("المبيعات", sales), ("المشتريات", pur), ("المصروفات", exp), ("الرواتب والسلف", pd.concat([sal, adv]))):
         g = df.groupby("d")["total"].sum() if not df.empty else pd.Series(dtype=float)
         days[name] = days["d"].map(g).fillna(0.0)
-    days["التكاليف"] = days["المشتريات"] + days["المصروفات"] + days["الرواتب والسلف"]
+    days["عمولة التطبيقات"] = days["d"].map(comm_daily).fillna(0.0)
+    days["التكاليف"] = days["المشتريات"] + days["المصروفات"] + days["الرواتب والسلف"] + days["عمولة التطبيقات"]
     days["الصافي"] = days["المبيعات"] - days["التكاليف"]
 
     chart = days.copy()
@@ -2202,7 +2261,8 @@ def show_reports():
     # ----- توزيع التكاليف + طرق الدفع -----
     c1, c2 = st.columns(2)
     cost_items = [("المشتريات", cur["pur"], REP_COLORS["pur"]), ("المصروفات", cur["exp"], REP_COLORS["exp"]),
-                  ("الرواتب", cur["sal"], REP_COLORS["sal"]), ("السلف", cur["adv"], REP_COLORS["adv"])]
+                  ("الرواتب", cur["sal"], REP_COLORS["sal"]), ("السلف", cur["adv"], REP_COLORS["adv"]),
+                  ("عمولة التطبيقات", cur["comm"], "#ec4899")]
     c1.markdown("<div class='rp-card'><h4>🥧 أين راحت الفلوس؟</h4>" + _donut_html(cost_items, "التكاليف") + "</div>", unsafe_allow_html=True)
     pay = q_df("SELECT payment_method, SUM(total) AS total FROM sales WHERE substr(date,1,10) BETWEEN ? AND ? GROUP BY payment_method", (d_from, d_to))
     pal = ["#16a34a", "#0ea5e9", "#f59e0b", "#8b5cf6", "#ef4444"]
@@ -2237,12 +2297,31 @@ def show_reports():
     # ----- الجدول اليومي -----
     with st.expander("📋 الجدول اليومي التفصيلي"):
         t = days[days[["المبيعات", "التكاليف"]].abs().sum(axis=1) > 0].rename(columns={"d": "اليوم"}).iloc[::-1]
-        st.dataframe(t[["اليوم", "المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف", "الصافي"]],
+        st.dataframe(t[["اليوم", "المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف", "عمولة التطبيقات", "الصافي"]],
                      use_container_width=True, hide_index=True,
                      column_config={c: st.column_config.NumberColumn(format="%.3f")
-                                    for c in ["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف", "الصافي"]})
-    st.markdown("<div class='rp-note'>صافي الربح = المبيعات − المشتريات − المصروفات − الرواتب المدفوعة − السلف المصروفة "
-                "(حساب نقدي: كل فلس طلع من الدرج). المقارنة بفترة سابقة بنفس عدد الأيام.</div>", unsafe_allow_html=True)
+                                    for c in ["المبيعات", "المشتريات", "المصروفات", "الرواتب والسلف", "عمولة التطبيقات", "الصافي"]})
+    st.markdown("<div class='rp-note'>صافي الربح = المبيعات − المشتريات − المصروفات − الرواتب المدفوعة − السلف المصروفة − عمولة تطبيقات التوصيل "
+                "(حساب نقدي: كل فلس طلع من الدرج). العمولة بتتحسب بالنسبة الحالية المسجلة في الاعدادات. المقارنة بفترة سابقة بنفس عدد الأيام.</div>", unsafe_allow_html=True)
+
+
+# ---------- عمولات تطبيقات التوصيل ----------
+def app_commission_settings():
+    if not is_admin():
+        return
+    with st.container(border=True):
+        st.markdown("**📱 عمولة تطبيقات التوصيل**")
+        st.caption("اكتب نسبة العمولة اللي بيخصمها كل تطبيق من المبيعات (%). بتتحسب في التقارير كتكلفة، وفي المبيعات كصافي المحوّل لك.")
+        rates = app_rates()
+        cols = st.columns(len(APP_CHANNELS))
+        new = {}
+        for col, n in zip(cols, APP_CHANNELS):
+            new[n] = col.number_input(f"عمولة {n} (%)", min_value=0.0, max_value=100.0, value=float(rates[n]), step=0.5, key=f"comm_in_{n}")
+        if st.button("💾 حفظ العمولات", key="comm_save"):
+            for n, v in new.items():
+                set_setting(f"comm_{n}", v)
+            st.success("تم حفظ العمولات.")
+            st.rerun()
 
 
 # ---------- النسخة الاحتياطية ----------
@@ -2402,7 +2481,7 @@ PAGE_FUNCS = {
     "expenses": lambda: show_expenses(),
     "staff": lambda: show_staff(),
     "reports": lambda: show_reports(),
-    "settings": lambda: (show_settings(), backup_restore(), manage_users()),
+    "settings": lambda: (show_settings(), app_commission_settings(), backup_restore(), manage_users()),
 }
 
 
