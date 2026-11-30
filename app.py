@@ -507,190 +507,292 @@ def get_today_totals():
 
 
 # ==========================================
-# 5. الشريط الجانبي (يمين الشاشة)
+# 5. الشريط العلوي (بدل الشريط الجانبي)
 # ==========================================
-def render_side_nav():
+st.markdown("""
+<style>
+    .block-container { padding-top: 3.4rem !important; }
+    .st-key-topbar { background: #1e293b; border-radius: 14px; padding: 8px 14px !important; }
+    .st-key-topbar .tb-brand { color: #fff; font-size: 17px; font-weight: 900; white-space: nowrap; padding-top: 4px; }
+    .st-key-topbar .tb-meta { color: #cbd5e1; font-size: 13px; font-weight: 700; white-space: nowrap; padding-top: 7px; text-align: center !important; }
+    .st-key-topbar .tb-meta b { color: #fff; }
+    .st-key-topbar div.stButton > button { background: #334155; border: none; min-height: 36px; }
+    .st-key-topbar div.stButton > button p { color: #f1f5f9; font-weight: 800; font-size: 13px; }
+    .st-key-topbar div.stButton > button[kind="primary"] { background: #f97316; }
+    .st-key-topbar div.stButton > button:hover { background: #475569; }
+
+    /* شريط الأقسام الملوّن */
+    [class*="st-key-cat_"] div.stButton > button {
+        min-height: 54px; border-radius: 12px; border: none; color: #fff;
+        box-shadow: 0 2px 6px rgba(0,0,0,.12);
+    }
+    [class*="st-key-cat_"] div.stButton > button p { color: #fff !important; font-weight: 900; font-size: 15px; }
+    [class*="st-key-cat_"] div.stButton > button[kind="secondary"] { opacity: .55; }
+    [class*="st-key-cat_"] div.stButton > button[kind="primary"] { outline: 3px solid #0f172a; outline-offset: 2px; }
+
+    /* بلاطات الأصناف */
+    [class*="st-key-tile_"] { position: relative; border-radius: 12px; overflow: hidden; background: #fff;
+        border: 1px solid #e2e8f0; box-shadow: 0 1px 3px rgba(0,0,0,.06); gap: 0 !important; transition: transform .1s; }
+    [class*="st-key-tile_"]:hover { transform: scale(1.02); box-shadow: 0 4px 12px rgba(0,0,0,.12); }
+    [class*="st-key-tile_"]:active { transform: scale(.98); }
+    [class*="st-key-tile_"] .stElementContainer:has(.stButton) { position: absolute !important; inset: 0; z-index: 5; margin: 0 !important; width: 100% !important; }
+    [class*="st-key-tile_"] .stButton, [class*="st-key-tile_"] .stButton > button { width: 100% !important; height: 100% !important; opacity: 0; cursor: pointer; }
+    .tile { direction: rtl; text-align: center; }
+    .tile-top { height: 78px; display: flex; align-items: center; justify-content: center; position: relative; }
+    .tile-top img { width: 100%; height: 100%; object-fit: cover; }
+    .tile-top .emoji { font-size: 44px; }
+    .tile-name { font-size: 15px; font-weight: 900; color: #0f172a; padding: 6px 6px 0; line-height: 1.3; min-height: 44px;
+                 display: flex; align-items: center; justify-content: center; text-align: center !important; }
+    .tile-price { font-size: 14px; font-weight: 800; color: #475569; padding-bottom: 8px; text-align: center !important; }
+    .tile-badge { position: absolute; top: 6px; left: 6px; background: #0f172a; color: #fff; border-radius: 999px;
+                  min-width: 26px; height: 26px; font-size: 13px; font-weight: 900; display: flex; align-items: center; justify-content: center; }
+
+    /* لوحة الطلب */
+    .st-key-order_panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 12px !important;
+                          box-shadow: 0 2px 10px rgba(0,0,0,.05); }
+    .ord-head { display: flex; justify-content: space-between; align-items: center; direction: rtl; }
+    .ord-head .t { font-size: 19px; font-weight: 900; color: #0f172a; }
+    .ord-head .n { font-size: 12px; font-weight: 800; color: #64748b; background: #f1f5f9; padding: 3px 8px; border-radius: 6px; }
+    .st-key-otype [data-testid="stRadioGroup"] { display: grid !important; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .st-key-otype .stElementContainer { width: 100% !important; }
+    .st-key-otype label[data-testid="stRadioOption"] { width: 100%; justify-content: center; border-radius: 9px; padding: 6px 0;
+        background: #f1f5f9; margin: 0 !important; }
+    .st-key-otype label[data-testid="stRadioOption"] > div > div:first-child { display: none; }
+    .st-key-otype label[data-testid="stRadioOption"][data-selected="true"] { background: #0f172a; }
+    .st-key-otype label[data-testid="stRadioOption"][data-selected="true"] p { color: #fff !important; }
+    .st-key-otype label[data-testid="stRadioOption"] p { font-weight: 800 !important; font-size: 14px !important; }
+
+    [class*="st-key-oline_"] { border-bottom: 1px dashed #e2e8f0; padding: 6px 0 !important; gap: 0 !important; }
+    .ol-name { font-size: 14px; font-weight: 800; color: #0f172a; line-height: 1.3; }
+    .ol-sub { font-size: 12px; color: #64748b; font-weight: 700; }
+    .ol-tot { font-size: 14px; font-weight: 900; color: #0f172a; text-align: left !important; padding-top: 4px; }
+    .ol-qty { text-align: center !important; font-size: 15px; font-weight: 900; padding-top: 4px; }
+    [class*="st-key-oline_"] div.stButton > button { min-height: 30px !important; height: 30px; padding: 0 !important;
+        border-radius: 50% !important; width: 30px !important; background: #f1f5f9; border: none; }
+    [class*="st-key-oline_"] div.stButton > button p { font-weight: 900; font-size: 15px; }
+    [class*="st-key-oline_"] [data-testid="stColumn"] { min-width: 0 !important; }
+    .ord-empty { text-align: center !important; color: #94a3b8; font-weight: 700; padding: 40px 0; }
+    .ord-empty .i { font-size: 42px; display: block; }
+
+    .sumbox { background: #f8fafc; border-radius: 10px; padding: 8px 12px; margin-top: 8px; direction: rtl; }
+    .sumbox .r { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; color: #475569; padding: 2px 0; }
+    .sumbox .r.g { font-size: 18px; font-weight: 900; color: #0f172a; border-top: 1px solid #e2e8f0; margin-top: 4px; padding-top: 6px; }
+
+    .st-key-ord_actions div.stButton > button { min-height: 38px; border-radius: 9px; background: #f1f5f9; border: none; }
+    .st-key-ord_actions div.stButton > button p { font-size: 13px; font-weight: 800; color: #334155; }
+    .st-key-pay_btn button { min-height: 58px !important; border-radius: 12px !important; background: #16a34a !important; border: none !important; }
+    .st-key-pay_btn button p { color: #fff !important; font-size: 19px !important; font-weight: 900 !important; }
+    .st-key-pay_btn button:hover { background: #15803d !important; }
+    .st-key-pay_btn button:disabled { background: #cbd5e1 !important; }
+
+    /* نافذة الدفع */
+    .st-key-paym [data-testid="stRadioGroup"] { display: grid !important; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .st-key-paym .stElementContainer { width: 100% !important; }
+    .st-key-paym label[data-testid="stRadioOption"] { width: 100%; justify-content: center; border: 2px solid #e2e8f0;
+        border-radius: 12px; padding: 14px 0; margin: 0 !important; }
+    .st-key-paym label[data-testid="stRadioOption"][data-selected="true"] { border-color: #16a34a; background: #f0fdf4; }
+    .st-key-paym label[data-testid="stRadioOption"] p { font-size: 16px !important; font-weight: 900 !important; }
+    .change-box { text-align: center !important; font-size: 22px; font-weight: 900; padding: 10px; border-radius: 10px; background: #f0fdf4; color: #166534; }
+    .st-key-confirm_pay button { background: #16a34a !important; border: none !important; min-height: 50px; }
+    .st-key-confirm_pay button p { font-size: 17px !important; font-weight: 900 !important; }
+    [class*="st-key-qc_"] button p { font-size: 12px !important; font-weight: 800 !important; }
+    .due-box { text-align: center !important; font-size: 28px; font-weight: 900; color: #0f172a; }
+</style>
+""", unsafe_allow_html=True)
+
+CATEGORY_COLORS = ["#ea580c", "#dc2626", "#ca8a04", "#16a34a", "#db2777", "#7c3aed", "#0891b2", "#2563eb"]
+ORDER_TYPES = ["سفري", "محلي", "توصيل"]
+
+
+def cat_color(cat: str) -> str:
+    return CATEGORY_COLORS[list(MENU_DATA).index(cat) % len(CATEGORY_COLORS)]
+
+
+def render_top_bar():
     today_sales, inv_count = get_today_totals()
     page = st.session_state.get("page", "cashier")
-    with st.container(key="side_nav"):
-        st.markdown(f"""
-            <div class="brand-box">
-                <div class="brand-logo">🍞</div>
-                <div class="brand-text">
-                    <div class="lbl">CASHIER</div>
-                    <div class="name">{html.escape(st.session_state['username'])}</div>
-                    <div class="role">{html.escape(st.session_state.get('role', ''))}</div>
-                </div>
-            </div>
-        """, unsafe_allow_html=True)
-
-        nav = [("cashier", "🧾  الكاشير"), ("history", "📊  سجل المبيعات"), ("settings", "⚙️  الاعدادات")]
-        for key, label in nav:
-            if st.button(label, key=f"nav_{key}", use_container_width=True,
-                         type="primary" if page == key else "secondary"):
-                st.session_state["page"] = key
+    with st.container(key="topbar"):
+        c = st.columns([2.2, 1.4, 1.6, 1, 1.1, 1, 0.8], gap="small", vertical_alignment="center")
+        c[0].markdown(f"<div class='tb-brand'>🥐 {SHOP_NAME}</div>", unsafe_allow_html=True)
+        c[1].markdown(f"<div class='tb-meta'>👤 <b>{html.escape(st.session_state['username'])}</b></div>", unsafe_allow_html=True)
+        c[2].markdown(f"<div class='tb-meta'>اليوم: <b>{inv_count}</b> فاتورة · <b>{today_sales:.3f}</b> د.ك</div>",
+                      unsafe_allow_html=True)
+        for col, (key, label) in zip(c[3:6], [("cashier", "🧾 الكاشير"), ("history", "📊 المبيعات"), ("settings", "⚙️ الاعدادات")]):
+            with col:
+                if st.button(label, key=f"nav_{key}", use_container_width=True,
+                             type="primary" if page == key else "secondary"):
+                    st.session_state["page"] = key
+                    st.rerun()
+        with c[6]:
+            if st.button("خروج", key="nav_logout", use_container_width=True):
+                st.session_state.clear()
                 st.rerun()
-        if st.button("↪️  خروج", key="nav_logout", use_container_width=True):
-            st.session_state.clear()
-            st.rerun()
-
-        st.markdown(f"""
-            <div class="side-stats">
-                <div class="side-stat"><div class="k">🧾 فواتير اليوم</div><div class="v">{inv_count}</div></div>
-                <div class="side-stat"><div class="k">💰 مبيعات اليوم</div><div class="v">{today_sales:.3f} د.ك</div></div>
-            </div>
-        """, unsafe_allow_html=True)
 
 
 # ==========================================
 # 6. شاشة الكاشير
 # ==========================================
-def product_card(name: str, price: float, key: str):
+def product_tile(name: str, price: float, key: str):
     qty = get_cart_qty(name)
-    badge = f"<div class='p-badge'>{qty}</div>" if qty > 0 else ""
-    with st.container(key=f"card_{key}"):
+    color = cat_color(ITEM_CATEGORY.get(name, list(MENU_DATA)[0]))
+    badge = f"<div class='tile-badge'>{qty}</div>" if qty else ""
+    with st.container(key=f"tile_{key}"):
         st.markdown(f"""
-            <div class="p-card">
-                <div class="p-img">{item_image_html(name)}{badge}</div>
-                <div class="p-name">{html.escape(name)}</div>
-                <div class="p-price">{price:.3f} د.ك</div>
-            </div>
-        """, unsafe_allow_html=True)
-        if st.button(f"إضافة {name}", key=f"btn_{key}", use_container_width=True):
+            <div class="tile">
+                <div class="tile-top" style="background:{color}22; border-bottom: 4px solid {color};">{item_image_html(name)}{badge}</div>
+                <div class="tile-name">{html.escape(name)}</div>
+                <div class="tile-price">{price:.3f} د.ك</div>
+            </div>""", unsafe_allow_html=True)
+        if st.button(f"إضافة {name}", key=f"tbtn_{key}", use_container_width=True):
             add_to_cart(name, price)
             st.rerun()
 
 
-def products_grid(items, prefix: str, n_cols: int = 3):
+def tiles_grid(items, prefix: str, n_cols: int = 5):
     items = list(items)
     for start in range(0, len(items), n_cols):
-        cols = st.columns(n_cols, gap="small")  # الصفحة RTL: أول عمود على اليمين
-        for offset, (name, price) in enumerate(items[start:start + n_cols]):
-            with cols[offset]:
-                product_card(name, price, f"{prefix}_{start + offset}")
+        cols = st.columns(n_cols, gap="small")
+        for off, (name, price) in enumerate(items[start:start + n_cols]):
+            with cols[off]:
+                product_tile(name, price, f"{prefix}_{start + off}")
 
 
-def render_invoice_panel():
+@st.dialog("الدفع")
+def payment_dialog():
     cart = st.session_state["cart"]
-    with st.container(key="invoice_panel"):
-        st.markdown("<div class='inv-title'>الفاتورة الحالية</div>", unsafe_allow_html=True)
+    total = sum(round(r["price"] * r["qty"], 3) for r in cart)
+    st.markdown(f"<div class='due-box'>{total:.3f} د.ك</div>", unsafe_allow_html=True)
+    with st.container(key="paym"):
+        method = st.radio("طريقة الدفع", ["💵 كاش", "💳 كي نت (KNET)"], horizontal=True, label_visibility="collapsed")
+    payment_method = "كاش" if "كاش" in method else "كي نت (KNET)"
+    if payment_method == "كاش":
+        st.session_state.setdefault("paid", float(total))
+        q = st.columns(5)
+        for col, v in zip(q, [None, 1, 5, 10, 20]):
+            with col:
+                if st.button("المبلغ بالظبط" if v is None else f"{v} د.ك", key=f"qc_{v}", use_container_width=True):
+                    st.session_state["paid"] = float(total if v is None else v)
+        paid = st.number_input("المبلغ المستلم من العميل (د.ك)", min_value=0.0, step=0.250, format="%.3f", key="paid")
+        change = paid - total
+        if change >= 0:
+            st.markdown(f"<div class='change-box'>الباقي للعميل: {change:.3f} د.ك</div>", unsafe_allow_html=True)
+        else:
+            st.error(f"المبلغ ناقص {abs(change):.3f} د.ك")
+    else:
+        change = 0
+    if st.button("✅ تأكيد وحفظ الفاتورة", key="confirm_pay", type="primary", use_container_width=True,
+                 disabled=change < 0):
+        save_invoice_to_db(payment_method, auto_print=st.session_state.get("auto_print", True))
+        st.rerun()
+
+
+def render_order_panel():
+    cart = st.session_state["cart"]
+    st.session_state.setdefault("order_type", "سفري")
+    _, inv_count = get_today_totals()
+    with st.container(key="order_panel"):
+        st.markdown(f"<div class='ord-head'><span class='t'>الطلب الحالي</span><span class='n'>#{inv_count + 1}</span></div>",
+                    unsafe_allow_html=True)
+        with st.container(key="otype"):
+            st.session_state["order_type"] = st.radio("نوع الطلب", ORDER_TYPES, horizontal=True,
+                                                      label_visibility="collapsed",
+                                                      index=ORDER_TYPES.index(st.session_state["order_type"]))
 
         if not cart:
-            st.markdown("""
-                <table class="inv"><thead><tr>
-                    <th>الصنف</th><th>الكمية</th><th>السعر (د.ك)</th><th>المجموع (د.ك)</th>
-                </tr></thead></table>
-                <div class="inv-empty">🛒 اضغط على أي صنف لإضافته للفاتورة</div>
-            """, unsafe_allow_html=True)
-            return
+            st.markdown("<div class='ord-empty'><span class='i'>🛒</span>اختر الأصناف من القائمة</div>", unsafe_allow_html=True)
+        else:
+            with st.container(height=330, border=False):
+                to_delete = None
+                for idx, row in enumerate(cart):
+                    with st.container(key=f"oline_{idx}"):
+                        c_name, c_plus, c_qty, c_minus, c_tot = st.columns([2.6, 0.55, 0.5, 0.55, 1.1],
+                                                                          gap="small", vertical_alignment="center")
+                        c_name.markdown(f"<div class='ol-name'>{html.escape(row['item'])}</div>"
+                                        f"<div class='ol-sub'>{row['price']:.3f} د.ك</div>", unsafe_allow_html=True)
+                        with c_plus:
+                            if st.button("+", key=f"p_{idx}"):
+                                row["qty"] += 1
+                                st.rerun()
+                        c_qty.markdown(f"<div class='ol-qty'>{row['qty']}</div>", unsafe_allow_html=True)
+                        with c_minus:
+                            if st.button("−", key=f"m_{idx}"):
+                                if row["qty"] > 1:
+                                    row["qty"] -= 1
+                                else:
+                                    to_delete = idx
+                        c_tot.markdown(f"<div class='ol-tot'>{row['price'] * row['qty']:.3f}</div>", unsafe_allow_html=True)
+                if to_delete is not None:
+                    cart.pop(to_delete)
+                    st.rerun()
 
-        rows = "".join(
-            f"<tr><td class='n'>{html.escape(r['item'])}</td><td><b>{r['qty']}</b></td>"
-            f"<td>{r['price']:.3f}</td><td><b>{round(r['price'] * r['qty'], 3):.3f}</b></td></tr>"
-            for r in cart
-        )
+        total = sum(round(r["price"] * r["qty"], 3) for r in cart)
+        pcs = sum(r["qty"] for r in cart)
         st.markdown(f"""
-            <table class="inv">
-                <thead><tr><th>الصنف</th><th>الكمية</th><th>السعر (د.ك)</th><th>المجموع (د.ك)</th></tr></thead>
-                <tbody>{rows}</tbody>
-            </table>
-        """, unsafe_allow_html=True)
+            <div class="sumbox">
+                <div class="r"><span>عدد القطع</span><span>{pcs}</span></div>
+                <div class="r"><span>المجموع الفرعي</span><span>{total:.3f} د.ك</span></div>
+                <div class="r g"><span>الإجمالي</span><span>{total:.3f} د.ك</span></div>
+            </div>""", unsafe_allow_html=True)
 
-        # تعديل الكميات
-        with st.expander("✏️ تعديل الكميات", expanded=False):
-            to_delete = None
-            for idx, row in enumerate(cart):
-                with st.container(key=f"row_{idx}"):
-                    c_name, c_plus, c_minus, c_del = st.columns([2.4, 0.6, 0.6, 0.8], gap="small")
-                    with c_name:
-                        st.markdown(f"<div class='row-lbl'>{html.escape(row['item'])} × {row['qty']}</div>",
-                                    unsafe_allow_html=True)
-                    with c_plus:
-                        if st.button("＋", key=f"p_{idx}", use_container_width=True):
-                            row["qty"] += 1
-                            st.rerun()
-                    with c_minus:
-                        if st.button("－", key=f"m_{idx}", use_container_width=True):
-                            if row["qty"] > 1:
-                                row["qty"] -= 1
-                            else:
-                                to_delete = idx
-                    with c_del:
-                        if st.button("🗑", key=f"d_{idx}", use_container_width=True):
-                            to_delete = idx
-            if to_delete is not None:
-                cart.pop(to_delete)
-                st.rerun()
+        with st.container(key="ord_actions"):
+            a1, a2 = st.columns(2, gap="small")
+            with a1:
+                if st.button("🖨️ آخر فاتورة", key="reprint_btn", use_container_width=True):
+                    if st.session_state["last_invoice"]:
+                        st.session_state["trigger_print"] = True
+                        st.rerun()
+                    else:
+                        st.toast("لا توجد فاتورة محفوظة بعد.")
+            with a2:
+                if st.button("🗑️ إلغاء الطلب", key="cancel_bill_btn", use_container_width=True, disabled=not cart):
+                    st.session_state["cart"] = []
+                    st.rerun()
 
-        total_bill = sum(round(r["price"] * r["qty"], 3) for r in cart)
-        total_pcs = sum(r["qty"] for r in cart)
-        st.markdown(f"""
-            <div class="grand">المجموع الكلي: {total_bill:.3f} د.ك
-                <small>{total_pcs} قطعة</small>
-            </div>
-        """, unsafe_allow_html=True)
-
-        with st.container(key="pay_box"):
-            pay_choice = st.radio(
-                "طريقة الدفع",
-                ["💳\nكي نت (KNET)", "💵\nكاش"],
-                index=1,
-                horizontal=True,
-                label_visibility="collapsed",
-            )
-        payment_method = "كاش" if "كاش" in pay_choice else "كي نت (KNET)"
-
-        if st.button("✅ تأكيد وحفظ الفاتورة", key="save_bill_btn", use_container_width=True):
-            save_invoice_to_db(payment_method, auto_print=st.session_state.get("auto_print", True))
-            st.rerun()
-
-        if st.button("إلغاء الفاتورة بالكامل", key="cancel_bill_btn", use_container_width=True):
-            st.session_state["cart"] = []
-            st.rerun()
+        if st.button(f"الدفع  ·  {total:.3f} د.ك", key="pay_btn", use_container_width=True, disabled=not cart):
+            st.session_state.pop("paid", None)
+            payment_dialog()
 
 
 def show_cashier():
-    # الصفحة RTL: أول عمود يظهر على اليمين
-    col_menu, col_invoice = st.columns([2.9, 1.25], gap="medium")
+    st.session_state.setdefault("cat", list(MENU_DATA)[0])
+    col_menu, col_order = st.columns([2.9, 1.2], gap="medium")  # RTL: القائمة يمين والطلب شمال
 
     with col_menu:
-        c_search, c_reprint = st.columns([2.6, 1], gap="small")
-        with c_search:
-            search_txt = st.text_input(
-                "بحث", placeholder="🔎 ابحث عن صنف (مثال: مشلتت، لحم، جبن، زعتر، بيبسي)...",
-                label_visibility="collapsed",
-            )
-        with c_reprint:
-            if st.button("🖨️ طباعة آخر فاتورة", key="reprint_btn", use_container_width=True):
-                if st.session_state["last_invoice"]:
-                    st.session_state["trigger_print"] = True
-                    st.rerun()
-                else:
-                    st.toast("لا توجد فاتورة محفوظة بعد.")
+        search_txt = st.text_input("بحث", placeholder="🔎 ابحث عن صنف...", label_visibility="collapsed")
 
         if st.session_state["last_invoice"]:
             last_inv = st.session_state["last_invoice"]
-            with st.expander(f"🧾 إيصال الفاتورة الأخيرة ({last_inv['receipt_no']}) — جاهز للطباعة",
+            with st.expander(f"🧾 آخر فاتورة ({last_inv['receipt_no']}) — {last_inv['total']:.3f} د.ك",
                              expanded=st.session_state["trigger_print"]):
                 render_printable_receipt(last_inv, auto_open=st.session_state["trigger_print"])
-                if st.session_state["trigger_print"]:
-                    st.session_state["trigger_print"] = False
+                st.session_state["trigger_print"] = False
 
+        cats = list(MENU_DATA)
+        cc = st.columns(len(cats), gap="small")
+        css = "".join(f".st-key-cat_{i} button {{ background: {cat_color(c)} !important; }}" for i, c in enumerate(cats))
+        st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+        for i, (col, cat) in enumerate(zip(cc, cats)):
+            with col:
+                with st.container(key=f"cat_{i}"):
+                    if st.button(f"{CATEGORY_EMOJI.get(cat, '')} {cat}", key=f"catbtn_{i}", use_container_width=True,
+                                 type="primary" if st.session_state["cat"] == cat and not search_txt.strip() else "secondary"):
+                        st.session_state["cat"] = cat
+                        st.rerun()
+
+        st.markdown("<div style='height:6px'></div>", unsafe_allow_html=True)
         if search_txt.strip():
             q = search_txt.strip()
             matches = [(n, p) for items in MENU_DATA.values() for n, p in items.items() if q in n]
-            if not matches:
-                st.info("لا توجد أصناف مطابقة.")
+            if matches:
+                tiles_grid(matches, "s")
             else:
-                products_grid(matches, "s")
+                st.info("لا توجد أصناف مطابقة.")
         else:
-            tabs = st.tabs(list(MENU_DATA.keys()))
-            for t_idx, (_, items) in enumerate(MENU_DATA.items()):
-                with tabs[t_idx]:
-                    products_grid(items.items(), f"m{t_idx}")
+            cat = st.session_state["cat"]
+            tiles_grid(MENU_DATA[cat].items(), f"c{cats.index(cat)}")
 
-    with col_invoice:
-        render_invoice_panel()
+    with col_order:
+        render_order_panel()
 
 
 # ==========================================
@@ -789,16 +891,13 @@ if st.session_state["logged_in"]:
                  ("page", "cashier"), ("auto_print", True)):
         st.session_state.setdefault(k, v)
 
-    nav_col, main_col = st.columns([1.05, 6], gap="medium")  # الشريط الجانبي على اليمين
-    with nav_col:
-        render_side_nav()
-    with main_col:
-        page = st.session_state["page"]
-        if page == "history":
-            show_history()
-        elif page == "settings":
-            show_settings()
-        else:
-            show_cashier()
+    render_top_bar()
+    page = st.session_state["page"]
+    if page == "history":
+        show_history()
+    elif page == "settings":
+        show_settings()
+    else:
+        show_cashier()
 else:
     show_login()
