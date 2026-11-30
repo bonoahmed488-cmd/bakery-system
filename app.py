@@ -451,7 +451,8 @@ def _init_db_once(key):
 
 if USE_PG:
     try:
-        _init_db_once(DATABASE_URL)   # على Supabase: نجهّز الجداول مرة واحدة بس
+        # المفتاح بيتغير لما الجداول تتغير، عشان التحديث يتطبّق حتى لو الموقع ما اتعمله restart
+        _init_db_once(DATABASE_URL + hashlib.md5("".join(SCHEMA_SQL).encode()).hexdigest()[:8])
     except Exception as _e:
         st.error("⚠️ البرنامج مش قادر يتصل بقاعدة بيانات Supabase. راجع سطر DATABASE_URL في Secrets "
                  "(الباسورد، وعلامة : قبله وعلامة @ بعده).")
