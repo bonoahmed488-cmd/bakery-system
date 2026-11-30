@@ -1104,12 +1104,12 @@ st.markdown("""
     .st-key-pay_btn button:disabled { background: #cbd5e1 !important; }
 
     /* نافذة الدفع */
-    .st-key-paym [data-testid="stRadioGroup"] { display: grid !important; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .st-key-paym [data-testid="stRadioGroup"] { display: grid !important; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
     .st-key-paym .stElementContainer { width: 100% !important; }
     .st-key-paym label[data-testid="stRadioOption"] { width: 100%; justify-content: center; border: 2px solid #e2e8f0;
         border-radius: 12px; padding: 14px 0; margin: 0 !important; }
     .st-key-paym label[data-testid="stRadioOption"][data-selected="true"] { border-color: #16a34a; background: #f0fdf4; }
-    .st-key-paym label[data-testid="stRadioOption"] p { font-size: 16px !important; font-weight: 900 !important; }
+    .st-key-paym label[data-testid="stRadioOption"] p { font-size: 15px !important; font-weight: 900 !important; }
     .change-box { text-align: center !important; font-size: 22px; font-weight: 900; padding: 10px; border-radius: 10px; background: #f0fdf4; color: #166534; }
     .st-key-confirm_pay button { background: #16a34a !important; border: none !important; min-height: 50px; }
     .st-key-confirm_pay button p { font-size: 17px !important; font-weight: 900 !important; }
@@ -1160,8 +1160,8 @@ def payment_dialog():
     total = sum(round(r["price"] * r["qty"], 3) for r in cart)
     st.markdown(f"<div class='due-box'>{total:.3f} د.ك</div>", unsafe_allow_html=True)
     with st.container(key="paym"):
-        method = st.radio("طريقة الدفع", ["💵 كاش", "💳 كي نت (KNET)"], horizontal=True, label_visibility="collapsed")
-    payment_method = "كاش" if "كاش" in method else "كي نت (KNET)"
+        method = st.radio("طريقة الدفع", ["💵 كاش", "💳 كي نت (KNET)", "📲 ومض (تحويل)"], horizontal=True, label_visibility="collapsed")
+    payment_method = "كاش" if "كاش" in method else ("ومض (تحويل)" if "ومض" in method else "كي نت (KNET)")
     if payment_method == "كاش":
         st.session_state.setdefault("paid", float(total))
         q = st.columns(5)
@@ -1316,7 +1316,9 @@ def show_history():
     n_inv = int(invoices.shape[0])
     avg = total / n_inv if n_inv else 0.0
     cash = float(df[df["payment_method"] == "كاش"]["total"].sum())
-    other = total - cash
+    knet = float(df[df["payment_method"].astype(str).str.startswith("كي نت")]["total"].sum())
+    wamd = float(df[df["payment_method"].astype(str).str.startswith("ومض")]["total"].sum())
+    other = total - cash - knet - wamd
     q_s = "SELECT COALESCE(SUM(total),0) FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?"
     q_n = "SELECT COUNT(DISTINCT receipt_no) FROM sales WHERE substr(date,1,10) BETWEEN ? AND ?"
     prev_s, prev_n = _prev_sum(q_s, a, b), _prev_sum(q_n, a, b)
@@ -1325,8 +1327,9 @@ def show_history():
         ("🧾 عدد الفواتير", f"{n_inv}", _delta_html(n_inv, prev_n), "#0ea5e9"),
         ("🛍️ متوسط الفاتورة", money(avg), _delta_html(avg, prev_s / prev_n if prev_n else 0), "#14b8a6"),
         ("💵 كاش", money(cash), f"<div class='d flat'>{cash / total * 100:.0f}% من المبيعات</div>", "#f59e0b"),
-        ("💳 كي نت / تحويل", money(other), f"<div class='d flat'>{other / total * 100:.0f}% من المبيعات</div>", "#8b5cf6"),
-    ])
+        ("💳 كي نت", money(knet), f"<div class='d flat'>{knet / total * 100:.0f}% من المبيعات</div>", "#8b5cf6"),
+        ("📲 ومض (تحويل)", money(wamd), f"<div class='d flat'>{wamd / total * 100:.0f}% من المبيعات</div>", "#0ea5e9"),
+    ] + ([("🏦 أخرى", money(other), f"<div class='d flat'>{other / total * 100:.0f}% من المبيعات</div>", "#64748b")] if other > 0.0005 else []))
 
     daily_bar_card("📊 المبيعات يومياً", df.assign(d=df["date"].str[:10]), "d", "total", d_from, d_to, REP_COLORS["sales"])
 
@@ -1401,7 +1404,7 @@ init_more_tables()
 ADMIN_ROLES = ("مدير", "محاسب")
 PURCHASE_UNITS = ["كيلو", "كرتون", "كيس", "علبة", "حبة", "لتر", "ربطة"]
 EXPENSE_CATEGORIES = ["إيجار", "كهرباء وماء", "غاز", "صيانة", "تغليف وأكياس", "توصيل", "نظافة", "تسويق", "رسوم حكومية", "أخرى"]
-PAY_METHODS = ["كاش", "كي نت (KNET)", "تحويل بنكي"]
+PAY_METHODS = ["كاش", "كي نت (KNET)", "ومض (تحويل)", "تحويل بنكي"]
 PURCHASE_ITEM_PRESETS = {
     "طحين": "كيس", "سكر": "كيس", "ملح": "كيس", "خميرة": "علبة", "زيت": "لتر", "سمن": "كيلو", "زبدة": "كيلو",
     "جبنة": "كيلو", "جبنة موزاريلا": "كيلو", "لبنة": "كيلو", "لحم مفروم": "كيلو", "دجاج": "كيلو", "سجق": "كيلو",
@@ -2050,7 +2053,7 @@ def prev_range(a, b):
 
 def kpi_cards(items):
     """items: [(العنوان، النص، html المقارنة، اللون)]"""
-    st.markdown(f"<div class='rp-kpis' style='--cols:{min(len(items), 5) if len(items) <= 5 else 4}'>" + "".join(
+    st.markdown(f"<div class='rp-kpis' style='--cols:{len(items) if len(items) <= 5 else (3 if len(items) == 6 else 4)}'>" + "".join(
         f"<div class='rp-kpi' style='--c:{c}'><div class='l'>{l}</div><div class='n'>{v}</div>{d}</div>" for l, v, d, c in items) + "</div>",
         unsafe_allow_html=True)
 
