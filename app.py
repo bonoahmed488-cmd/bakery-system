@@ -232,3 +232,54 @@ def show_sales():
             if st.button("🗑️ إلغاء الفاتورة بالكامل", use_container_width=True):
                 st.session_state['cart'] = []
                 st.rerun()
+
+# ==========================================
+# 7. الشاشة الرئيسية وإدارة الصلاحيات
+# ==========================================
+def show_main_app():
+    role = st.session_state['role']
+    
+    with st.sidebar:
+        st.markdown(f"### {st.session_state['username']} 👋")
+        st.markdown(f"**{role}**")
+        st.write("---")
+        
+        if role == "مدير":
+            page = st.radio("انتقل إلى:", ["المبيعات", "المشتريات", "المصروفات", "الرواتب", "التقارير"])
+        elif role == "كاشير":
+            page = st.radio("انتقل إلى:", ["المبيعات"])
+        elif role == "محاسب":
+            page = st.radio("انتقل إلى:", ["المشتريات", "المصروفات", "الرواتب", "التقارير"])
+        else:
+            page = "الرئيسية"
+            
+        st.write("---")
+        if st.button("🚪 خروج", use_container_width=True):
+            st.session_state.clear()
+            st.rerun()
+
+    if page == "المبيعات":
+        show_sales()
+    elif page == "المشتريات":
+        st.title("📦 المشتريات")
+        st.info("سيتم إضافة شاشة المشتريات هنا قريباً.")
+    elif page == "المصروفات":
+        st.title("💸 المصروفات")
+        st.info("سيتم إضافة شاشة المصروفات هنا قريباً.")
+    elif page == "الرواتب":
+        st.title("👨‍🍳 الرواتب")
+        st.info("سيتم إضافة شاشة الرواتب هنا قريباً.")
+    elif page == "التقارير":
+        st.title("📊 التقارير")
+        st.info("سيتم إضافة شاشة التقارير هنا قريباً.")
+
+# ==========================================
+# 8. إدارة حالة التطبيق
+# ==========================================
+if 'logged_in' not in st.session_state:
+    st.session_state['logged_in'] = False
+
+if st.session_state['logged_in']:
+    show_main_app()
+else:
+    show_login_page()
