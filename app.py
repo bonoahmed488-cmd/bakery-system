@@ -1019,7 +1019,10 @@ def get_today_totals():
 # ==========================================
 st.markdown("""
 <style>
-    .block-container { padding-top: 3.4rem !important; }
+    .block-container { padding-top: 0.8rem !important; }
+    .stElementContainer:has(style):not(:has(div div div div)) { display: none !important; }
+    header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"],
+    [data-testid="stStatusWidget"], #MainMenu, footer { display: none !important; height: 0 !important; }
     .st-key-topbar { background: #1e293b; border-radius: 14px; padding: 8px 14px 10px !important; gap: 6px !important; }
     .st-key-topbar .tb-brand { color: #fff; font-size: 17px; font-weight: 900; white-space: nowrap; padding-top: 4px; }
     .st-key-topbar .tb-meta { color: #cbd5e1; font-size: 13px; font-weight: 700; white-space: nowrap; padding-top: 7px; text-align: center !important; }
