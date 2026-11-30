@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 import sqlite3
 import hashlib
-from datetime import datetime
+from datetime import datetime, date
 
 # ==========================================
 # 1. إعدادات الصفحة الأساسية
@@ -13,43 +13,49 @@ st.set_page_config(
     layout="wide"
 )
 
-# كود CSS بسيط جداً عشان مفيش حاجة تتلخبط
+# كود CSS لضبط الشكل النهائي (بناءً على طلبك)
 st.markdown("""
     <style>
-        /* إجبار الاتجاه من اليمين لليسار */
         html, body, [class*="css"] {
             direction: rtl;
             text-align: right;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
         }
-        
+
         /* تكبير خط التبويبات */
         button[data-baseweb="tab"] {
-            font-size: 20px !important;
-            font-weight: bold !important;
+            font-size: 22px !important;
+            font-weight: 900 !important;
+            padding: 10px 15px !important;
         }
 
-        /* تصميم أزرار الأصناف فقط (شكل الكروت البيضاء) */
-        div.stButton > button {
-            height: 100px !important;
+        /* تصميم أزرار الأصناف (الكروت البيضاء الكبيرة) */
+        div[data-testid="stHorizontalBlock"] div.stButton > button {
+            height: 120px !important;
             width: 100% !important;
             border-radius: 12px !important;
             background-color: #ffffff !important;
             border: 2px solid #e5e7eb !important;
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1) !important;
             white-space: pre-wrap !important; 
+            transition: all 0.2s !important;
+        }
+        
+        div[data-testid="stHorizontalBlock"] div.stButton > button:hover {
+            border-color: #d32f2f !important;
+            background-color: #fef2f2 !important;
         }
         
         /* تنسيق النص جوه الكروت */
-        div.stButton > button p {
-            font-size: 18px !important; 
+        div[data-testid="stHorizontalBlock"] div.stButton > button p {
+            font-size: 20px !important; 
             font-weight: bold !important;
             color: #1f2937 !important;
-            margin: 0;
+            margin-bottom: 5px !important;
         }
         
-        div.stButton > button span {
-            font-size: 16px !important; 
+        div[data-testid="stHorizontalBlock"] div.stButton > button span {
+            font-size: 18px !important; 
             font-weight: 900 !important; 
             color: #d32f2f !important; 
         }
@@ -62,68 +68,80 @@ st.markdown("""
             background-color: #ffffff;
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
         }
+
+        /* تصغير زراير السلة (الحذف والزيادة) */
+        div[data-testid="stHorizontalBlock"] div[data-testid="stVerticalBlock"] div.stButton > button {
+            height: 35px !important;
+            min-height: 35px !important;
+            padding: 0 !important;
+            font-size: 14px !important;
+        }
     </style>
 """, unsafe_allow_html=True)
 
-# ==========================================
-# 2. دالة تشفير كلمات المرور
-# ==========================================
-def make_hashes(password):
-    return hashlib.sha256(str.encode(password)).hexdigest()
+DB_PATH = "restaurant.db"
+
+def get_connection():
+    conn = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    return conn
 
 # ==========================================
-# 3. إعداد قاعدة البيانات (كل الجداول)
+# 2. تشفير كلمات المرور
+# ==========================================
+def make_hashes(password: str) -> str:
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+# ==========================================
+# 3. إعداد قاعدة البيانات
 # ==========================================
 def init_db():
-    conn = sqlite3.connect('restaurant.db')
+    conn = get_connection()
     c = conn.cursor()
-    
-    c.execute('''CREATE TABLE IF NOT EXISTS users(
-            username TEXT PRIMARY KEY, password TEXT, role TEXT)''')
-    
-    c.execute("SELECT * FROM users WHERE username='admin'")
+
+    c.execute("""CREATE TABLE IF NOT EXISTS users(
+            username TEXT PRIMARY KEY, password TEXT, role TEXT)""")
+
+    c.execute("SELECT 1 FROM users WHERE username='admin'")
     if not c.fetchone():
-        c.execute("INSERT INTO users VALUES (?,?,?)", ('admin', make_hashes('admin123'), 'مدير'))
-        c.execute("INSERT INTO users VALUES (?,?,?)", ('cashier', make_hashes('123456'), 'كاشير'))
-        c.execute("INSERT INTO users VALUES (?,?,?)", ('accountant', make_hashes('123456'), 'محاسب'))
-    
-    c.execute('''CREATE TABLE IF NOT EXISTS sales(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item TEXT, price REAL, qty INTEGER, total REAL, user TEXT)''')
-            
-    c.execute('''CREATE TABLE IF NOT EXISTS purchases(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, supplier TEXT, item TEXT, amount REAL, notes TEXT)''')
+        c.execute("INSERT INTO users VALUES (?,?,?)", ("admin", make_hashes("admin123"), "مدير"))
+        c.execute("INSERT INTO users VALUES (?,?,?)", ("cashier", make_hashes("123456"), "كاشير"))
+        c.execute("INSERT INTO users VALUES (?,?,?)", ("accountant", make_hashes("123456"), "محاسب"))
 
-    c.execute('''CREATE TABLE IF NOT EXISTS expenses(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, category TEXT, amount REAL, notes TEXT)''')
+    c.execute("""CREATE TABLE IF NOT EXISTS sales(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item TEXT, price REAL, qty INTEGER, total REAL, user TEXT)""")
 
-    c.execute('''CREATE TABLE IF NOT EXISTS salaries(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT, employee TEXT, basic REAL, allowances REAL, deductions REAL, net REAL)''')
-    
+    c.execute("""CREATE TABLE IF NOT EXISTS purchases(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, supplier TEXT, item TEXT, amount REAL, notes TEXT)""")
+
+    c.execute("""CREATE TABLE IF NOT EXISTS expenses(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, category TEXT, amount REAL, notes TEXT)""")
+
+    c.execute("""CREATE TABLE IF NOT EXISTS salaries(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT, employee TEXT, basic REAL, allowances REAL, deductions REAL, net REAL)""")
+
     conn.commit()
     conn.close()
 
 init_db()
 
 # ==========================================
-# 4. دالة التحقق من تسجيل الدخول
+# 4. تسجيل الدخول
 # ==========================================
-def login_user(username, password):
-    conn = sqlite3.connect('restaurant.db')
+def login_user(username: str, password: str):
+    conn = get_connection()
     c = conn.cursor()
-    c.execute("SELECT role FROM users WHERE username=? AND password=?", (username, make_hashes(password)))
+    c.execute("SELECT role FROM users WHERE username=? AND password=?", (username.strip(), make_hashes(password)))
     result = c.fetchone()
     conn.close()
     return result[0] if result else None
 
-# ==========================================
-# 5. صفحة تسجيل الدخول
-# ==========================================
 def show_login_page():
     st.markdown("<h1 style='text-align: center; color: #d32f2f;'>🥐 فطاير جمعية العدان التركي</h1>", unsafe_allow_html=True)
     st.markdown("<h4 style='text-align: center;'>نظام إدارة المبيعات والمحاسبة</h4>", unsafe_allow_html=True)
     st.write("---")
 
-    col1, col2, col3 = st.columns([1,2,1])
+    _, col2, _ = st.columns([1, 2, 1])
     with col2:
         with st.form("login_form"):
             username = st.text_input("👤 اسم المستخدم")
@@ -133,21 +151,28 @@ def show_login_page():
             if submit:
                 role = login_user(username, password)
                 if role:
-                    st.session_state['logged_in'] = True
-                    st.session_state['username'] = username
-                    st.session_state['role'] = role
-                    st.session_state['cart'] = [] 
+                    st.session_state["logged_in"] = True
+                    st.session_state["username"] = username.strip()
+                    st.session_state["role"] = role
+                    st.session_state["cart"] = []
                     st.rerun()
                 else:
                     st.error("❌ اسم المستخدم أو كلمة المرور غير صحيحة")
 
 # ==========================================
-# 6. شاشة المبيعات (الكاشير)
+# 5. شاشة المبيعات (الكاشير)
 # ==========================================
+def add_to_cart(item_name: str, item_price: float):
+    for entry in st.session_state["cart"]:
+        if entry["item"] == item_name:
+            entry["qty"] += 1
+            return
+    st.session_state["cart"].append({"item": item_name, "price": item_price, "qty": 1})
+
 def show_sales():
-    if 'cart' not in st.session_state:
-        st.session_state['cart'] = []
-    
+    if "cart" not in st.session_state:
+        st.session_state["cart"] = []
+
     menu_data = {
         "المشلتت": {
             "مشلتت سادة": 1.500, "مشلتت قشطة عسل": 1.750, "مشلتت كرافت": 1.750,
@@ -155,7 +180,7 @@ def show_sales():
             "مشلتت بيتزا": 1.750, "مشلتت لبنة": 1.750, "مشلتت نوتيلا": 1.750, "مشلتت دجاج": 1.750
         },
         "اللحوم": {
-            "لحم سادة طازج": 0.450, "لحم ديس رمان": 0.500, "نقانق سادة": 0.400,
+            "لحم سادة طازج": 0.450, "لحم دبس رمان": 0.500, "نقانق سادة": 0.400,
             "نقانق كاتشب": 0.500, "دجاج مكسيكي": 0.500, "همبرجر": 0.600, "شاورما دجاج": 0.500
         },
         "الأجبان": {
@@ -163,7 +188,7 @@ def show_sales():
             "لبنة سادة": 0.500, "لبنة فلافل": 0.500, "بيض سادة": 0.500, "بيض نقانق": 0.600
         },
         "الخضروات": {
-            "فلافل مشكل": 0.350, "بطاطا مهروسة": 0.350, "محمرة سادة": 0.400, 
+            "فلافل مشكل": 0.350, "بطاطا مهروسة": 0.350, "محمرة سادة": 0.400,
             "زعتر سادة مفتوح": 0.250, "زعتر جبن": 0.500, "سبانخ سادة": 0.400
         },
         "البيتزا": {
@@ -179,197 +204,254 @@ def show_sales():
             "بيبسي": 0.150, "سفن اب": 0.150, "مياه": 0.100
         }
     }
-    
-    col_menu, col_cart = st.columns([3, 1])
-    
+
+    col_menu, col_cart = st.columns([3, 1.3])
+
     with col_menu:
         tabs = st.tabs(list(menu_data.keys()))
-        for i, (category, items) in enumerate(menu_data.items()):
+        for i, (_, items) in enumerate(menu_data.items()):
             with tabs[i]:
                 cols = st.columns(4)
-                reversed_cols = list(reversed(cols)) 
-                
+                reversed_cols = list(reversed(cols))
                 for index, (item_name, item_price) in enumerate(items.items()):
-                    col_index = index % 4 
-                    with reversed_cols[col_index]:
-                        button_text = f"{item_name}\n{item_price:.3f} د.ك"
-                        
-                        if st.button(button_text, key=f"btn_{item_name}", use_container_width=True):
-                            st.session_state['cart'].append({"item": item_name, "price": item_price, "qty": 1})
+                    with reversed_cols[index % 4]:
+                        # شكل الزرار: الاسم فوق والسعر تحت (بدون أي رموز غريبة)
+                        label = f"{item_name}\n\n{item_price:.3f} د.ك"
+                        if st.button(label, key=f"btn_{i}_{item_name}", use_container_width=True):
+                            add_to_cart(item_name, item_price)
                             st.rerun()
 
     with col_cart:
         with st.container(border=True):
             st.subheader("🛒 السلة")
-            if not st.session_state['cart']:
+            cart = st.session_state["cart"]
+            if not cart:
                 st.info("السلة فارغة.")
             else:
-                for idx, item in enumerate(st.session_state['cart']):
-                    col_item, col_del = st.columns([3, 1])
-                    with col_item:
+                remove_idx = None
+                for idx, item in enumerate(cart):
+                    c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
+                    with c1:
                         st.write(f"**{item['item']}**")
-                        st.write(f"{item['qty']} × {item['price']:.3f} د.ك")
-                    with col_del:
-                        # زرار حذف عادي جداً عشان مفيش لخبطة
-                        if st.button("حذف", key=f"del_{idx}"):
-                            st.session_state['cart'].pop(idx)
+                        st.caption(f"{item['price']:.3f} د.ك")
+                    with c2:
+                        if st.button("➕", key=f"inc_{idx}"):
+                            item["qty"] += 1
                             st.rerun()
-                    st.write("---") 
-                
-                total_bill = sum(item['price'] * item['qty'] for item in st.session_state['cart'])
-                st.markdown(f"### **الإجمالي: {total_bill:.3f} د.ك**")
-                
+                    with c3:
+                        if st.button("➖", key=f"dec_{idx}"):
+                            if item["qty"] > 1:
+                                item["qty"] -= 1
+                            else:
+                                remove_idx = idx
+                            st.rerun()
+                    with c4:
+                        if st.button("🗑️", key=f"del_{idx}"):
+                            remove_idx = idx
+                            st.rerun()
+
+                if remove_idx is not None:
+                    cart.pop(remove_idx)
+                    st.rerun()
+
+                st.write("---")
+                total_bill = sum(item["price"] * item["qty"] for item in cart)
+                st.markdown(f"### الإجمالي: `{total_bill:.3f} د.ك`")
+
                 if st.button("✅ تأكيد وحفظ الفاتورة", use_container_width=True, type="primary"):
-                    conn = sqlite3.connect('restaurant.db')
+                    conn = get_connection()
                     c = conn.cursor()
-                    for item in st.session_state['cart']:
-                        c.execute("INSERT INTO sales (date, item, price, qty, total, user) VALUES (?, ?, ?, ?, ?, ?)",
-                                  (datetime.now().strftime("%Y-%m-%d %H:%M"), item['item'], item['price'], item['qty'], item['price'] * item['qty'], st.session_state['username']))
+                    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    for item in cart:
+                        c.execute(
+                            "INSERT INTO sales (date, item, price, qty, total, user) VALUES (?, ?, ?, ?, ?, ?)",
+                            (now_str, item["item"], item["price"], item["qty"], item["price"] * item["qty"], st.session_state["username"])
+                        )
                     conn.commit()
                     conn.close()
-                    
-                    st.success("تم الحفظ!")
-                    st.session_state['cart'] = [] 
+                    st.session_state["cart"] = []
+                    st.success("تم حفظ الفاتورة بنجاح!")
                     st.rerun()
-                
-                if st.button("🗑️ إلغاء الفاتورة", use_container_width=True):
-                    st.session_state['cart'] = []
+
+                if st.button("إلغاء الفاتورة", use_container_width=True):
+                    st.session_state["cart"] = []
                     st.rerun()
 
 # ==========================================
-# 7. الشاشات الأخرى
+# 6. المشتريات والمصروفات والرواتب والتقارير
 # ==========================================
 def show_purchases():
     st.title("📦 المشتريات (المواد الخام)")
-    with st.form("purchase_form"):
+    with st.form("purchase_form", clear_on_submit=True):
         col1, col2 = st.columns(2)
         with col1:
             supplier = st.text_input("اسم المورد")
             item = st.text_input("اسم المادة")
         with col2:
-            amount = st.number_input("المبلغ الإجمالي (د.ك)", min_value=0.000, step=0.100)
+            amount = st.number_input("المبلغ الإجمالي (د.ك)", min_value=0.000, step=0.100, format="%.3f")
             notes = st.text_input("ملاحظات (اختياري)")
-        
+
         if st.form_submit_button("➕ حفظ المشتريات", use_container_width=True):
-            conn = sqlite3.connect('restaurant.db')
-            c = conn.cursor()
-            c.execute("INSERT INTO purchases (date, supplier, item, amount, notes) VALUES (?, ?, ?, ?, ?)",
-                      (datetime.now().strftime("%Y-%m-%d"), supplier, item, amount, notes))
-            conn.commit()
-            conn.close()
-            st.success("تم حفظ المشتريات بنجاح!")
-    
+            if not supplier.strip() or not item.strip() or amount <= 0:
+                st.warning("يرجى إدخال اسم المورد والمادة ومبلغ أكبر من الصفر.")
+            else:
+                conn = get_connection()
+                c = conn.cursor()
+                c.execute(
+                    "INSERT INTO purchases (date, supplier, item, amount, notes) VALUES (?, ?, ?, ?, ?)",
+                    (datetime.now().strftime("%Y-%m-%d"), supplier.strip(), item.strip(), amount, notes.strip())
+                )
+                conn.commit()
+                conn.close()
+                st.success("تم حفظ المشتريات بنجاح!")
+
     st.write("---")
     st.subheader("آخر المشتريات")
-    conn = sqlite3.connect('restaurant.db')
-    df = pd.read_sql_query("SELECT date, supplier, item, amount FROM purchases ORDER BY id DESC", conn)
-    st.dataframe(df, use_container_width=True)
+    conn = get_connection()
+    df = pd.read_sql_query("SELECT date, supplier, item, amount, notes FROM purchases ORDER BY id DESC", conn)
     conn.close()
+    st.dataframe(df, use_container_width=True)
 
 def show_expenses():
     st.title("💸 المصروفات")
-    with st.form("expense_form"):
+    with st.form("expense_form", clear_on_submit=True):
         col1, col2 = st.columns(2)
         with col1:
             category = st.selectbox("نوع المصروف", ["إيجار", "كهرباء وماء", "غاز", "صيانة", "تسويق", "أخرى"])
         with col2:
-            amount = st.number_input("المبلغ (د.ك)", min_value=0.000, step=0.100)
+            amount = st.number_input("المبلغ (د.ك)", min_value=0.000, step=0.100, format="%.3f")
             notes = st.text_input("ملاحظات (اختياري)")
-        
+
         if st.form_submit_button("➕ حفظ المصروف", use_container_width=True):
-            conn = sqlite3.connect('restaurant.db')
-            c = conn.cursor()
-            c.execute("INSERT INTO expenses (date, category, amount, notes) VALUES (?, ?, ?, ?)",
-                      (datetime.now().strftime("%Y-%m-%d"), category, amount, notes))
-            conn.commit()
-            conn.close()
-            st.success("تم حفظ المصروف بنجاح!")
-    
+            if amount <= 0:
+                st.warning("يرجى إدخال مبلغ أكبر من الصفر.")
+            else:
+                conn = get_connection()
+                c = conn.cursor()
+                c.execute(
+                    "INSERT INTO expenses (date, category, amount, notes) VALUES (?, ?, ?, ?)",
+                    (datetime.now().strftime("%Y-%m-%d"), category, amount, notes.strip())
+                )
+                conn.commit()
+                conn.close()
+                st.success("تم حفظ المصروف بنجاح!")
+
     st.write("---")
     st.subheader("آخر المصروفات")
-    conn = sqlite3.connect('restaurant.db')
-    df = pd.read_sql_query("SELECT date, category, amount FROM expenses ORDER BY id DESC", conn)
-    st.dataframe(df, use_container_width=True)
+    conn = get_connection()
+    df = pd.read_sql_query("SELECT date, category, amount, notes FROM expenses ORDER BY id DESC", conn)
     conn.close()
+    st.dataframe(df, use_container_width=True)
 
 def show_salaries():
     st.title("👨‍🍳 الرواتب")
-    with st.form("salary_form"):
+    default_month = datetime.now().strftime("%Y-%m")
+    with st.form("salary_form", clear_on_submit=True):
         col1, col2 = st.columns(2)
         with col1:
-            month = st.text_input("الشهر (مثال: 2024-05)")
+            month = st.text_input("الشهر", value=default_month)
             employee = st.text_input("اسم الموظف")
         with col2:
-            basic = st.number_input("الراتب الأساسي (د.ك)", min_value=0.000, step=10.0)
-            allowances = st.number_input("البدلات (د.ك)", min_value=0.000, step=5.0)
-            deductions = st.number_input("الخصومات (د.ك)", min_value=0.000, step=5.0)
-        
+            basic = st.number_input("الراتب الأساسي (د.ك)", min_value=0.000, step=10.0, format="%.3f")
+            allowances = st.number_input("البدلات (د.ك)", min_value=0.000, step=5.0, format="%.3f")
+            deductions = st.number_input("الخصومات (د.ك)", min_value=0.000, step=5.0, format="%.3f")
+
         if st.form_submit_button("➕ حفظ الراتب", use_container_width=True):
             net = basic + allowances - deductions
-            conn = sqlite3.connect('restaurant.db')
-            c = conn.cursor()
-            c.execute("INSERT INTO salaries (month, employee, basic, allowances, deductions, net) VALUES (?, ?, ?, ?, ?, ?)",
-                      (month, employee, basic, allowances, deductions, net))
-            conn.commit()
-            conn.close()
-            st.success(f"تم حفظ راتب {employee} بصافي {net} د.ك")
-    
+            if not employee.strip() or net < 0:
+                st.warning("يرجى إدخال اسم الموظف والتأكد من أن صافي الراتب غير سالب.")
+            else:
+                conn = get_connection()
+                c = conn.cursor()
+                c.execute(
+                    "INSERT INTO salaries (month, employee, basic, allowances, deductions, net) VALUES (?, ?, ?, ?, ?, ?)",
+                    (month.strip(), employee.strip(), basic, allowances, deductions, net)
+                )
+                conn.commit()
+                conn.close()
+                st.success(f"تم حفظ راتب {employee} بصافي {net:.3f} د.ك")
+
     st.write("---")
     st.subheader("آخر الرواتب")
-    conn = sqlite3.connect('restaurant.db')
-    df = pd.read_sql_query("SELECT month, employee, net FROM salaries ORDER BY id DESC", conn)
-    st.dataframe(df, use_container_width=True)
+    conn = get_connection()
+    df = pd.read_sql_query("SELECT month, employee, basic, allowances, deductions, net FROM salaries ORDER BY id DESC", conn)
     conn.close()
+    st.dataframe(df, use_container_width=True)
 
 def show_reports():
     st.title("📊 التقارير المالية")
-    
-    conn = sqlite3.connect('restaurant.db')
-    
-    sales_total = pd.read_sql_query("SELECT SUM(total) as total FROM sales", conn).iloc[0]['total'] or 0
-    purchases_total = pd.read_sql_query("SELECT SUM(amount) as total FROM purchases", conn).iloc[0]['total'] or 0
-    expenses_total = pd.read_sql_query("SELECT SUM(amount) as total FROM expenses", conn).iloc[0]['total'] or 0
-    salaries_total = pd.read_sql_query("SELECT SUM(net) as total FROM salaries", conn).iloc[0]['total'] or 0
-    
+
+    col_d1, col_d2 = st.columns(2)
+    with col_d1:
+        start_date = st.date_input("من تاريخ", value=date.today().replace(day=1))
+    with col_d2:
+        end_date = st.date_input("إلى تاريخ", value=date.today())
+
+    s_str = start_date.strftime("%Y-%m-%d")
+    e_str = end_date.strftime("%Y-%m-%d")
+    month_prefix = start_date.strftime("%Y-%m")
+
+    conn = get_connection()
+    sales_total = pd.read_sql_query(
+        "SELECT COALESCE(SUM(total), 0) AS total FROM sales WHERE substr(date, 1, 10) BETWEEN ? AND ?",
+        conn, params=(s_str, e_str)
+    ).iloc[0]["total"]
+
+    purchases_total = pd.read_sql_query(
+        "SELECT COALESCE(SUM(amount), 0) AS total FROM purchases WHERE date BETWEEN ? AND ?",
+        conn, params=(s_str, e_str)
+    ).iloc[0]["total"]
+
+    expenses_total = pd.read_sql_query(
+        "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE date BETWEEN ? AND ?",
+        conn, params=(s_str, e_str)
+    ).iloc[0]["total"]
+
+    salaries_total = pd.read_sql_query(
+        "SELECT COALESCE(SUM(net), 0) AS total FROM salaries WHERE month = ?",
+        conn, params=(month_prefix,)
+    ).iloc[0]["total"]
+    conn.close()
+
     profit = sales_total - (purchases_total + expenses_total + salaries_total)
-    
+
     col1, col2 = st.columns(2)
     with col1:
         st.metric("💰 إجمالي المبيعات", f"{sales_total:.3f} د.ك")
         st.metric("💸 إجمالي المصروفات", f"{expenses_total:.3f} د.ك")
     with col2:
         st.metric("📦 إجمالي المشتريات", f"{purchases_total:.3f} د.ك")
-        st.metric("👨‍🍳 إجمالي الرواتب", f"{salaries_total:.3f} د.ك")
-        
+        st.metric(f"👨‍🍳 رواتب ({month_prefix})", f"{salaries_total:.3f} د.ك")
+
     st.write("---")
     if profit >= 0:
         st.success(f"### صافي الربح: {profit:.3f} د.ك")
     else:
         st.error(f"### صافي الخسارة: {abs(profit):.3f} د.ك")
-        
-    conn.close()
 
 # ==========================================
-# 8. الشاشة الرئيسية والتنقل
+# 7. الشاشة الرئيسية والتنقل
 # ==========================================
 def show_main_app():
-    role = st.session_state['role']
-    
+    role = st.session_state["role"]
+
     with st.sidebar:
         st.markdown(f"### مرحباً، {st.session_state['username']} 👋")
         st.markdown(f"**الصلاحية:** {role}")
         st.write("---")
-        
+
         if role == "مدير":
-            page = st.radio("انتقل إلى:", ["المبيعات", "المشتريات", "المصروفات", "الرواتب", "التقارير"])
+            options = ["المبيعات", "المشتريات", "المصروفات", "الرواتب", "التقارير"]
         elif role == "كاشير":
-            page = st.radio("انتقل إلى:", ["المبيعات"])
+            options = ["المبيعات"]
         elif role == "محاسب":
-            page = st.radio("انتقل إلى:", ["المشتريات", "المصروفات", "الرواتب", "التقارير"])
+            options = ["المشتريات", "المصروفات", "الرواتب", "التقارير"]
         else:
-            page = "الرئيسية"
-            
+            options = ["المبيعات"]
+
+        page = st.radio("انتقل إلى:", options)
         st.write("---")
+
         if st.button("🚪 تسجيل الخروج", use_container_width=True):
             st.session_state.clear()
             st.rerun()
@@ -385,13 +467,10 @@ def show_main_app():
     elif page == "التقارير":
         show_reports()
 
-# ==========================================
-# 9. إدارة حالة التطبيق
-# ==========================================
-if 'logged_in' not in st.session_state:
-    st.session_state['logged_in'] = False
+if "logged_in" not in st.session_state:
+    st.session_state["logged_in"] = False
 
-if st.session_state['logged_in']:
+if st.session_state["logged_in"]:
     show_main_app()
 else:
     show_login_page()
