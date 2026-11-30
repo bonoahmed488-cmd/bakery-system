@@ -23,108 +23,163 @@ st.markdown("""
             background-color: #f8f9fa;
         }
 
-        /* شريط علوي للكاشير */
+        /* تقليل الفراغات العلوية لتقليل الحاجة للنزول بالماوس */
+        .block-container {
+            padding-top: 1.1rem !important;
+            padding-bottom: 1.2rem !important;
+            padding-left: 1.5rem !important;
+            padding-right: 1.5rem !important;
+        }
+
+        /* شريط علوي مضغوط وأنيق */
         .pos-header {
             background: linear-gradient(90deg, #b71c1c 0%, #d32f2f 100%);
             color: #ffffff;
-            padding: 14px 22px;
-            border-radius: 14px;
-            margin-bottom: 16px;
+            padding: 10px 18px;
+            border-radius: 12px;
+            margin-bottom: 10px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            box-shadow: 0 4px 12px rgba(183, 28, 28, 0.18);
+            box-shadow: 0 3px 10px rgba(183, 28, 28, 0.15);
         }
 
         .pos-header h2 {
             margin: 0;
-            font-size: 24px;
+            font-size: 20px;
             font-weight: 800;
             color: #ffffff;
         }
 
         .pos-badge {
             background-color: rgba(255, 255, 255, 0.16);
-            padding: 6px 14px;
+            padding: 4px 12px;
             border-radius: 999px;
-            font-size: 14px;
+            font-size: 13px;
             font-weight: 700;
         }
 
-        /* تنسيق التبويبات */
+        /* تبويبات الأصناف */
         button[data-baseweb="tab"] {
-            font-size: 18px !important;
+            font-size: 16px !important;
             font-weight: 800 !important;
-            padding: 10px 18px !important;
+            padding: 6px 14px !important;
         }
 
-        /* كروت الأصناف */
-        div.stButton > button {
-            min-height: 86px !important;
+        /* كروت الأصناف المدمجة لتظهر أصناف أكثر في الشاشة */
+        .menu-grid div.stButton > button {
+            min-height: 58px !important;
+            height: 58px !important;
             width: 100% !important;
-            border-radius: 14px !important;
+            border-radius: 10px !important;
             background-color: #ffffff !important;
             border: 1.5px solid #e5e7eb !important;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05) !important;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04) !important;
             white-space: pre-wrap !important;
-            padding: 12px 10px !important;
-            transition: all 0.15s ease-in-out !important;
+            padding: 6px 8px !important;
+            margin-bottom: 2px !important;
         }
 
-        div.stButton > button:hover {
+        .menu-grid div.stButton > button:hover {
             border-color: #d32f2f !important;
             background-color: #fff5f5 !important;
-            transform: translateY(-1px);
         }
 
-        div.stButton > button p {
-            font-size: 16px !important;
+        .menu-grid div.stButton > button p {
+            font-size: 14px !important;
             font-weight: 800 !important;
             color: #111827 !important;
             margin: 0 !important;
-            line-height: 1.4 !important;
+            line-height: 1.25 !important;
         }
 
-        /* أزرار التحكم الصغيرة داخل السلة */
-        .qty-btn div.stButton > button {
-            min-height: 36px !important;
-            padding: 4px 8px !important;
-            border-radius: 8px !important;
+        /* أزرار التحكم داخل الفاتورة (+ / - / حذف) */
+        .invoice-controls div.stButton > button {
+            min-height: 32px !important;
+            height: 32px !important;
+            width: 100% !important;
+            padding: 0 6px !important;
+            border-radius: 7px !important;
+            background-color: #f9fafb !important;
+            border: 1px solid #d1d5db !important;
             box-shadow: none !important;
         }
 
-        .qty-btn div.stButton > button p {
-            font-size: 14px !important;
+        .invoice-controls div.stButton > button:hover {
+            background-color: #fee2e2 !important;
+            border-color: #ef4444 !important;
         }
 
-        /* بطاقة السلة */
+        .invoice-controls div.stButton > button p {
+            font-size: 13px !important;
+            font-weight: 800 !important;
+            color: #111827 !important;
+            margin: 0 !important;
+        }
+
+        /* أزرار الإجراءات السفلية في الفاتورة */
+        .invoice-actions div.stButton > button {
+            min-height: 42px !important;
+            height: 42px !important;
+            border-radius: 10px !important;
+        }
+
+        .invoice-actions div.stButton > button p {
+            font-size: 15px !important;
+            font-weight: 800 !important;
+        }
+
+        /* بطاقة الفاتورة */
         div[data-testid="stVerticalBlockBorderWrapper"] {
             border: 1.5px solid #e5e7eb !important;
-            border-radius: 16px !important;
-            padding: 16px !important;
+            border-radius: 14px !important;
+            padding: 12px 14px !important;
             background-color: #ffffff !important;
-            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05) !important;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.04) !important;
+        }
+
+        .invoice-header-row {
+            display: grid;
+            grid-template-columns: 2.3fr 0.7fr 1fr 1.1fr;
+            gap: 6px;
+            background-color: #f3f4f6;
+            padding: 7px 8px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 800;
+            color: #374151;
+            margin-bottom: 6px;
+        }
+
+        .invoice-item-row {
+            display: grid;
+            grid-template-columns: 2.3fr 0.7fr 1fr 1.1fr;
+            gap: 6px;
+            align-items: center;
+            padding: 6px 4px;
+            border-bottom: 1px dashed #e5e7eb;
+            font-size: 14px;
         }
 
         .total-box {
             background-color: #fef2f2;
             border: 1.5px solid #fecaca;
-            border-radius: 12px;
-            padding: 12px 14px;
-            margin: 12px 0;
+            border-radius: 10px;
+            padding: 10px 12px;
+            margin: 10px 0;
             display: flex;
             justify-content: space-between;
             align-items: center;
         }
 
         .total-label {
-            font-size: 18px;
+            font-size: 16px;
             font-weight: 800;
             color: #7f1d1d;
         }
 
         .total-amount {
-            font-size: 22px;
+            font-size: 20px;
             font-weight: 900;
             color: #b91c1c;
         }
@@ -171,7 +226,6 @@ def init_db():
             payment_method TEXT,
             user TEXT)""")
 
-    # ترقية الجدول بأمان إذا كان قديماً بدون بعض الأعمدة
     c.execute("PRAGMA table_info(sales)")
     existing_cols = {row[1] for row in c.fetchall()}
     if "receipt_no" not in existing_cols:
@@ -225,7 +279,7 @@ def show_login():
 
 
 # ==========================================
-# 3. بيانات القائمة وإدارة السلة
+# 3. بيانات القائمة وإدارة الفاتورة
 # ==========================================
 MENU_DATA = {
     "المشلتت": {
@@ -365,11 +419,9 @@ def show_cashier_pos():
 
     st.markdown(f"""
         <div class="pos-header">
-            <div>
-                <h2>🥐 كاشير فطاير جمعية العدان التركي</h2>
-            </div>
-            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-                <span class="pos-badge">👤 {st.session_state['username']} ({st.session_state['role']})</span>
+            <h2>🥐 كاشير فطاير جمعية العدان التركي</h2>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <span class="pos-badge">👤 {st.session_state['username']}</span>
                 <span class="pos-badge">🧾 فواتير اليوم: {invoices_count}</span>
                 <span class="pos-badge">💰 مبيعات اليوم: {today_total:.3f} د.ك</span>
                 <span class="pos-badge">🕒 {now_label}</span>
@@ -377,95 +429,111 @@ def show_cashier_pos():
         </div>
     """, unsafe_allow_html=True)
 
-    col_top_left, col_top_right = st.columns([3, 1])
-    with col_top_left:
-        search_query = st.text_input("🔎 بحث سريع عن صنف", placeholder="اكتب اسم الصنف مثلاً: مشلتت، لحم، زعتر، بيبسي...")
-    with col_top_right:
-        st.markdown("<br>", unsafe_allow_html=True)
-        if st.button("🚪 تسجيل الخروج", key="logout_btn", use_container_width=True):
+    col_search, col_logout = st.columns([4.2, 0.8], gap="small")
+    with col_search:
+        search_query = st.text_input(
+            "بحث سريع",
+            placeholder="🔎 ابحث عن صنف بسرعة (مثال: مشلتت، لحم، جبن، زعتر، بيبسي)...",
+            label_visibility="collapsed"
+        )
+    with col_logout:
+        if st.button("🚪 خروج", key="logout_btn", use_container_width=True):
             st.session_state.clear()
             st.rerun()
 
     if st.session_state["last_receipt"]:
         lr = st.session_state["last_receipt"]
         st.success(
-            f"✅ تم حفظ الفاتورة **{lr['receipt_no']}** | طريقة الدفع: **{lr['payment']}** | "
-            f"عدد القطع: **{lr['items_count']}** | الإجمالي: **{lr['total']:.3f} د.ك**"
+            f"✅ تم حفظ الفاتورة **{lr['receipt_no']}** | الدفع: **{lr['payment']}** | "
+            f"القطع: **{lr['items_count']}** | الإجمالي: **{lr['total']:.3f} د.ك**"
         )
 
-    col_menu, col_cart = st.columns([2.75, 1.25], gap="large")
+    # 4 أعمدة للأصناف لتقليل الطول الرأسي وتقليل الحاجة للنزول بالشاشة
+    col_menu, col_cart = st.columns([2.75, 1.25], gap="medium")
 
-    # الجهة اليمنى: الأصناف
     with col_menu:
+        st.markdown('<div class="menu-grid">', unsafe_allow_html=True)
         if search_query.strip():
             q = search_query.strip()
-            matches = []
-            for cat, items in MENU_DATA.items():
-                for name, price in items.items():
-                    if q in name or q in cat:
-                        matches.append((cat, name, price))
-
-            st.subheader(f"نتائج البحث ({len(matches)})")
+            matches = [
+                (cat, name, price)
+                for cat, items in MENU_DATA.items()
+                for name, price in items.items()
+                if q in name or q in cat
+            ]
+            st.caption(f"نتائج البحث: {len(matches)}")
             if not matches:
-                st.info("لا توجد أصناف مطابقة للبحث.")
+                st.info("لا توجد أصناف مطابقة.")
             else:
-                cols = st.columns(3, gap="medium")
+                cols = st.columns(4, gap="small")
                 rev_cols = list(reversed(cols))
-                for idx, (cat, name, price) in enumerate(matches):
-                    with rev_cols[idx % 3]:
-                        if st.button(f"{name}\n{price:.3f} د.ك  •  {cat}", key=f"srch_{idx}_{name}", use_container_width=True):
+                for idx, (_, name, price) in enumerate(matches):
+                    with rev_cols[idx % 4]:
+                        if st.button(f"{name}\n{price:.3f} د.ك", key=f"srch_{idx}_{name}", use_container_width=True):
                             add_item(name, price)
                             st.rerun()
         else:
             tabs = st.tabs(list(MENU_DATA.keys()))
             for t_idx, (_, items) in enumerate(MENU_DATA.items()):
                 with tabs[t_idx]:
-                    cols = st.columns(3, gap="medium")
+                    cols = st.columns(4, gap="small")
                     rev_cols = list(reversed(cols))
                     for i_idx, (name, price) in enumerate(items.items()):
-                        with rev_cols[i_idx % 3]:
+                        with rev_cols[i_idx % 4]:
                             if st.button(f"{name}\n{price:.3f} د.ك", key=f"cat_{t_idx}_{i_idx}_{name}", use_container_width=True):
                                 add_item(name, price)
                                 st.rerun()
+        st.markdown('</div>', unsafe_allow_html=True)
 
     # الجهة اليسرى: الفاتورة الحالية
     with col_cart:
         with st.container(border=True):
-            st.markdown("### 🧾 الفاتورة الحالية")
+            st.markdown("#### 🧾 الفاتورة")
             cart = st.session_state["cart"]
 
             if not cart:
-                st.info("اختر أصنافاً من القائمة لبدء الفاتورة.")
+                st.info("اضغط على أي صنف لإضافته إلى الفاتورة.")
             else:
+                st.markdown("""
+                    <div class="invoice-header-row">
+                        <div>الصنف</div>
+                        <div style="text-align:center;">الكمية</div>
+                        <div style="text-align:center;">السعر</div>
+                        <div style="text-align:left;">الإجمالي</div>
+                    </div>
+                """, unsafe_allow_html=True)
+
                 delete_index = None
                 for idx, row in enumerate(cart):
                     line_total = round(row["price"] * row["qty"], 3)
-                    c_name, c_plus, c_qty, c_minus, c_del = st.columns([3.4, 0.9, 0.9, 0.9, 0.9])
 
-                    with c_name:
-                        st.markdown(f"**{row['item']}**")
-                        st.caption(f"{row['price']:.3f} × {row['qty']} = **{line_total:.3f} د.ك**")
+                    st.markdown(f"""
+                        <div class="invoice-item-row">
+                            <div style="font-weight:700; color:#111827;">{row['item']}</div>
+                            <div style="text-align:center; font-weight:800; color:#b91c1c;">{row['qty']}</div>
+                            <div style="text-align:center; color:#4b5563;">{row['price']:.3f}</div>
+                            <div style="text-align:left; font-weight:800; color:#111827;">{line_total:.3f}</div>
+                        </div>
+                    """, unsafe_allow_html=True)
 
-                    st.markdown('<div class="qty-btn">', unsafe_allow_html=True)
-                    with c_plus:
-                        if st.button("+", key=f"plus_{idx}", use_container_width=True):
+                    st.markdown('<div class="invoice-controls">', unsafe_allow_html=True)
+                    c_inc, c_dec, c_rm = st.columns([1, 1, 1.4], gap="small")
+                    with c_inc:
+                        if st.button("＋", key=f"inc_{idx}", use_container_width=True):
                             row["qty"] += 1
                             st.rerun()
-                    with c_qty:
-                        st.markdown(f"<div style='text-align:center; padding-top:6px; font-weight:800;'>{row['qty']}</div>", unsafe_allow_html=True)
-                    with c_minus:
-                        if st.button("-", key=f"minus_{idx}", use_container_width=True):
+                    with c_dec:
+                        if st.button("－", key=f"dec_{idx}", use_container_width=True):
                             if row["qty"] > 1:
                                 row["qty"] -= 1
                             else:
                                 delete_index = idx
                             st.rerun()
-                    with c_del:
-                        if st.button("✕", key=f"del_{idx}", use_container_width=True):
+                    with c_rm:
+                        if st.button("حذف الصنف", key=f"rm_{idx}", use_container_width=True):
                             delete_index = idx
+                            st.rerun()
                     st.markdown('</div>', unsafe_allow_html=True)
-
-                    st.markdown("<hr style='margin:6px 0; border-color:#f1f5f9;'>", unsafe_allow_html=True)
 
                 if delete_index is not None:
                     cart.pop(delete_index)
@@ -488,19 +556,19 @@ def show_cashier_pos():
                     label_visibility="collapsed"
                 )
 
+                st.markdown('<div class="invoice-actions">', unsafe_allow_html=True)
                 if st.button("✅ تأكيد وحفظ الفاتورة", key="save_invoice_btn", use_container_width=True, type="primary"):
                     save_invoice(payment_method)
                     st.rerun()
 
-                if st.button("🗑️ تفريغ السلة", key="clear_cart_btn", use_container_width=True):
+                if st.button("🗑️ إلغاء الفاتورة بالكامل", key="clear_cart_btn", use_container_width=True):
                     st.session_state["cart"] = []
                     st.rerun()
+                st.markdown('</div>', unsafe_allow_html=True)
 
-    # سجل سريع لفواتير اليوم أسفل الصفحة
-    st.markdown("<br>", unsafe_allow_html=True)
-    with st.expander("📋 سجل مبيعات اليوم (للكاشير)", expanded=False):
+    with st.expander("📋 سجل فواتير اليوم", expanded=False):
         if today_df.empty:
-            st.caption("لم يتم تسجيل فواتير اليوم بعد.")
+            st.caption("لا توجد فواتير مسجلة اليوم.")
         else:
             st.dataframe(
                 today_df.rename(columns={
@@ -523,3 +591,4 @@ if st.session_state["logged_in"]:
     show_cashier_pos()
 else:
     show_login()
+    
