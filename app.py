@@ -37,7 +37,7 @@ st.markdown("""
             font-size: 14px !important;
         }
         
-        /* تصغير أزرار القائمة الجانبية (زرار الخروج واختيار الصفحات) */
+        /* تصغير أزرار القائمة الجانبية */
         [data-testid="stSidebar"] div.stButton > button {
             height: 40px !important;
             font-size: 14px !important;
@@ -83,6 +83,13 @@ st.markdown("""
             font-size: 20px !important; 
             font-weight: 900 !important; 
             color: #d32f2f !important; 
+        }
+
+        /* تصليح شكل زرار الإلغاء عشان الكلام ميتقطعش */
+        div.stButton > button {
+            white-space: normal !important;
+            height: auto !important;
+            min-height: 50px !important;
         }
 
         /* تنسيق الجدول */
@@ -245,7 +252,7 @@ def show_sales():
             for i, item in enumerate(st.session_state['cart']):
                 col_idx = i % 2
                 with del_cols[col_idx]:
-                    if st.button(f"❌ إلغاء {item['item']}", key=f"cancel_{i}_{item['item']}"):
+                    if st.button(f"إلغاء {item['item']} ❌", key=f"cancel_{i}_{item['item']}", use_container_width=True):
                         st.session_state['cart'].pop(i)
                         st.rerun()
             
