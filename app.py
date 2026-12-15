@@ -181,7 +181,8 @@ def _database_url():
 DATABASE_URL = _database_url()
 USE_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
-ALL_TABLES = ["users", "sales", "purchases", "expenses", "employees", "advances", "payroll", "settings"]
+ALL_TABLES = ["users", "sales", "purchases", "expenses", "employees", "advances", "payroll", "settings",
+              "cash_closings", "audit_log"]
 
 _RE_USER = re.compile(r'(?<![\w"])user(?![\w"])')
 
@@ -388,6 +389,19 @@ SCHEMA_SQL = [
             deductions REAL, advances_deducted REAL, net REAL, paid_date TEXT, user TEXT,
             UNIQUE(employee_id, month))""",
     """CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)""",
+    # جرد الكاش آخر اليوم (إقفال الدرج)
+    """CREATE TABLE IF NOT EXISTS cash_closings(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            close_day TEXT, closed_at TEXT, user TEXT,
+            opening_float REAL, cash_sales REAL, cash_expenses REAL, cash_purchases REAL, cash_advances REAL,
+            expected REAL, counted REAL, difference REAL,
+            knet_system REAL, knet_terminal REAL, wamd_system REAL, wamd_received REAL,
+            taken_out REAL, left_in_drawer REAL, notes TEXT)""",
+    # سجل الرقابة: إلغاء طلب، تقليل صنف، إعادة طباعة، حذف سجل...
+    """CREATE TABLE IF NOT EXISTS audit_log(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT, user TEXT, action TEXT, item TEXT, qty REAL, amount REAL,
+            ref TEXT, after_pay INTEGER DEFAULT 0, details TEXT)""",
 ]
 
 
@@ -929,6 +943,7 @@ def save_invoice_to_db(payment_method: str, auto_print: bool = True):
         "total": total_amount,
     }
     st.session_state["cart"] = []
+    st.session_state["pay_opened"] = False
     st.session_state["trigger_print"] = auto_print
     return receipt_no
 
@@ -1023,6 +1038,32 @@ def get_today_totals():
     total_sales = float(df["total"].sum()) if not df.empty else 0.0
     inv_count = int(df["receipt_no"].nunique()) if not df.empty else 0
     return total_sales, inv_count
+
+
+# أنواع الأحداث في سجل الرقابة
+EV_CANCEL = "إلغاء طلب"
+EV_REDUCE = "تقليل صنف"
+EV_REPRINT = "إعادة طباعة"
+EV_DELETE = "حذف سجل"
+EV_LOGOUT_OPEN = "خروج والطلب مفتوح"
+
+
+def log_event(action: str, item: str = "", qty: float = 0, amount: float = 0, ref: str = "",
+              after_pay: bool = False, details: str = ""):
+    """يسجّل حدث في سجل الرقابة. أي خطأ هنا ما يوقفش الكاشير."""
+    try:
+        conn = get_connection()
+        try:
+            conn.execute("""INSERT INTO audit_log(date, user, action, item, qty, amount, ref, after_pay, details)
+                            VALUES (?,?,?,?,?,?,?,?,?)""",
+                         (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), st.session_state.get("username", ""),
+                          action, item, float(qty or 0), round(float(amount or 0), 3), str(ref or ""),
+                          1 if after_pay else 0, details))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
 
 
 # ==========================================
@@ -1253,6 +1294,9 @@ def render_order_panel():
                         c_qty.markdown(f"<div class='ol-qty'>{row['qty']}</div>", unsafe_allow_html=True)
                         with c_minus:
                             if st.button("−", key=f"m_{idx}"):
+                                log_event(EV_REDUCE, row["item"], 1, row["price"],
+                                          after_pay=st.session_state.get("pay_opened", False),
+                                          details="شيل الصنف من الطلب" if row["qty"] == 1 else "")
                                 if row["qty"] > 1:
                                     row["qty"] -= 1
                                 else:
@@ -1276,17 +1320,23 @@ def render_order_panel():
             with a1:
                 if st.button("🖨️ آخر فاتورة", key="reprint_btn", use_container_width=True):
                     if st.session_state["last_invoice"]:
+                        li = st.session_state["last_invoice"]
+                        log_event(EV_REPRINT, "", 0, li.get("total", 0), ref=li.get("receipt_no", ""))
                         st.session_state["trigger_print"] = True
                         st.rerun()
                     else:
                         st.toast("لا توجد فاتورة محفوظة بعد.")
             with a2:
                 if st.button("🗑️ إلغاء الطلب", key="cancel_bill_btn", use_container_width=True, disabled=not cart):
+                    log_event(EV_CANCEL, "، ".join(f"{r['item']} ×{r['qty']}" for r in cart), pcs, total,
+                              after_pay=st.session_state.get("pay_opened", False))
                     st.session_state["cart"] = []
+                    st.session_state["pay_opened"] = False
                     st.rerun()
 
         if st.button(f"الدفع  ·  {total:.3f} د.ك", key="pay_btn", use_container_width=True, disabled=not cart):
             st.session_state.pop("paid", None)
+            st.session_state["pay_opened"] = True
             payment_dialog()
 
 
@@ -1510,6 +1560,9 @@ def date_range_picker(key: str, default_days_back: int = 0):
     return str(d_from), str(d_to)
 
 
+TABLE_NAMES_AR = {"purchases": "مشتريات", "expenses": "مصروفات", "advances": "سلفة", "payroll": "راتب"}
+
+
 def delete_row_widget(table: str, df: pd.DataFrame, key: str, label_col: str):
     """حذف سجل (للمدير والمحاسب فقط)."""
     if df.empty or not is_admin():
@@ -1518,6 +1571,10 @@ def delete_row_widget(table: str, df: pd.DataFrame, key: str, label_col: str):
         opts = {f"#{r['id']} — {r[label_col]}": int(r["id"]) for _, r in df.iterrows()}
         sel = st.selectbox("اختر السجل", list(opts), key=f"{key}_sel")
         if st.button("حذف نهائي", key=f"{key}_del"):
+            row = df[df["id"] == opts[sel]].iloc[0]
+            amt = row.get("total", row.get("amount", 0))
+            log_event(EV_DELETE, TABLE_NAMES_AR.get(table, table), 0, amt, ref=f"{table}#{opts[sel]}",
+                      details=f"{row.get('date', '')} — {row[label_col]}")
             q_exec(f"DELETE FROM {table} WHERE id=?", (opts[sel],))
             st.success("تم الحذف.")
             st.rerun()
@@ -1843,6 +1900,7 @@ def show_staff():
                     opts = {f"#{r['id']} — {r['name']} — {money(r['amount'])}": int(r["id"]) for _, r in open_adv.iterrows()}
                     sel = st.selectbox("اختر السلفة", list(opts), key="adv_sel")
                     if st.button("حذف نهائي", key="adv_del"):
+                        log_event(EV_DELETE, "سلفة", 0, 0, ref=f"advances#{opts[sel]}", details=sel)
                         q_exec("DELETE FROM advances WHERE id=? AND settled_month IS NULL", (opts[sel],))
                         st.rerun()
 
@@ -1920,6 +1978,7 @@ def show_staff():
                     opts = {f"#{r['id']} — {r['name']}": int(r["id"]) for _, r in paid.iterrows()}
                     sel = st.selectbox("اختر", list(opts), key="pay_undo_sel")
                     if st.button("إلغاء الصرف", key="pay_undo"):
+                        log_event(EV_DELETE, "راتب", 0, 0, ref=f"payroll#{opts[sel]}", details=f"إلغاء صرف راتب {month} — {sel}")
                         conn = get_connection()
                         emp_id = conn.execute("SELECT employee_id FROM payroll WHERE id=?", (opts[sel],)).fetchone()[0]
                         conn.execute("DELETE FROM payroll WHERE id=?", (opts[sel],))
@@ -2439,6 +2498,408 @@ def manage_users():
                     st.rerun()
 
 
+# ---------- جرد الكاش آخر اليوم وكشف السرقة ----------
+KWD_DENOMS = [(20, "20 دينار"), (10, "10 دنانير"), (5, "5 دنانير"), (1, "1 دينار"), (0.5, "نص دينار"),
+              (0.25, "ربع دينار"), (0.1, "100 فلس"), (0.05, "50 فلس"), (0.02, "20 فلس"), (0.01, "10 فلوس"),
+              (0.005, "5 فلوس")]
+
+# حدود التنبيه (المدير يغيّرها من شاشة الرقابة)
+CONTROL_DEFAULTS = {
+    "ctl_short_limit": "0.500",   # فرق الدرج اللي يستاهل تنبيه (د.ك)
+    "ctl_card_limit": "0.500",    # فرق الكي نت / ومض بين السيستم والجهاز (د.ك)
+    "ctl_cancel_pct": "3",        # نسبة الإلغاء والتقليل من مبيعات الكاشير (%)
+    "ctl_reprint_day": "3",       # عدد مرات إعادة الطباعة في اليوم للكاشير
+    "ctl_adv_drawer": "1",        # السلف بتتصرف من الدرج؟
+}
+
+CONTROL_CSS = """
+<style>
+.cl-big { text-align: center !important; font-size: 30px; font-weight: 900; color: #0f172a; padding: 6px 0; direction: rtl; }
+.cl-big small { display: block; font-size: 13px; color: #64748b; font-weight: 700; }
+.cl-res { border-radius: 14px; padding: 14px 18px; direction: rtl; margin: 6px 0 12px; font-weight: 800; }
+.cl-res.ok { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+.cl-res.short { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+.cl-res.over { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+.cl-res .v { font-size: 26px; font-weight: 900; }
+.cl-line { display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; color: #334155;
+           padding: 6px 0; border-bottom: 1px dashed #e2e8f0; direction: rtl; }
+.cl-line.tot { font-size: 17px; font-weight: 900; color: #0f172a; border-bottom: none; border-top: 2px solid #0f172a; margin-top: 4px; }
+.fl { direction: rtl; padding: 9px 12px; border-radius: 10px; margin: 6px 0; font-size: 14px; font-weight: 700; line-height: 1.6; }
+.fl.red { background: #fef2f2; color: #991b1b; border-right: 5px solid #dc2626; }
+.fl.amber { background: #fffbeb; color: #92400e; border-right: 5px solid #f59e0b; }
+.fl.ok { background: #f0fdf4; color: #166534; border-right: 5px solid #16a34a; }
+</style>
+"""
+
+
+def ctl_setting(key: str) -> float:
+    try:
+        return float(get_setting(key, CONTROL_DEFAULTS[key]) or CONTROL_DEFAULTS[key])
+    except ValueError:
+        return float(CONTROL_DEFAULTS[key])
+
+
+def period_cash_figures(d_from: str, d_to: str) -> pd.DataFrame:
+    """لكل يوم: مبيعات الكاش والكي نت وومض، والمصروفات والمشتريات الكاش والسلف."""
+    s = q_df("""SELECT substr(date, 1, 10) AS d, payment_method AS m, COALESCE(SUM(total), 0) AS t FROM sales
+                WHERE substr(date, 1, 10) BETWEEN ? AND ? GROUP BY substr(date, 1, 10), payment_method""", (d_from, d_to))
+    e = q_df("""SELECT date AS d, COALESCE(SUM(amount), 0) AS t FROM expenses
+                WHERE date BETWEEN ? AND ? AND payment_method = 'كاش' GROUP BY date""", (d_from, d_to))
+    p = q_df("""SELECT date AS d, COALESCE(SUM(total), 0) AS t FROM purchases
+                WHERE date BETWEEN ? AND ? AND payment_method = 'كاش' GROUP BY date""", (d_from, d_to))
+    a = q_df("""SELECT date AS d, COALESCE(SUM(amount), 0) AS t FROM advances
+                WHERE date BETWEEN ? AND ? GROUP BY date""", (d_from, d_to))
+    days = sorted(set(s["d"]) | set(e["d"]) | set(p["d"]) | set(a["d"]))
+    out = pd.DataFrame(0.0, index=days, columns=["cash_sales", "knet", "wamd", "cash_exp", "cash_pur", "cash_adv"])
+    for _, r in s.iterrows():
+        m = str(r["m"] or "")
+        col = "cash_sales" if m == "كاش" else ("knet" if m.startswith("كي نت") else ("wamd" if m.startswith("ومض") else None))
+        if col:
+            out.loc[r["d"], col] += float(r["t"])
+    for df_, col in ((e, "cash_exp"), (p, "cash_pur"), (a, "cash_adv")):
+        for _, r in df_.iterrows():
+            out.loc[r["d"], col] += float(r["t"])
+    if not ctl_setting("ctl_adv_drawer"):
+        out["cash_adv"] = 0.0
+    return out
+
+
+def day_cash_figures(day: str) -> dict:
+    f = period_cash_figures(day, day)
+    if day in f.index:
+        return {k: float(v) for k, v in f.loc[day].items()}
+    return {k: 0.0 for k in f.columns}
+
+
+def expected_cash(opening: float, f: dict) -> float:
+    return round(opening + f["cash_sales"] - f["cash_exp"] - f["cash_pur"] - f["cash_adv"], 3)
+
+
+def last_left_in_drawer(day: str) -> float:
+    df = q_df("SELECT left_in_drawer FROM cash_closings WHERE close_day < ? ORDER BY close_day DESC, id DESC LIMIT 1", (day,))
+    return float(df.iloc[0, 0] or 0) if not df.empty else 0.0
+
+
+def diff_label(d: float) -> str:
+    if abs(d) < 0.0005:
+        return "✅ مظبوط"
+    return f"🔴 عجز {abs(d):.3f}" if d < 0 else f"🟡 زيادة {d:.3f}"
+
+
+def diff_box(d: float, title: str) -> str:
+    cls = "ok" if abs(d) < 0.0005 else ("short" if d < 0 else "over")
+    txt = ("الدرج مظبوط" if cls == "ok" else
+           (f"عجز في الدرج: {money(abs(d))}" if d < 0 else f"زيادة في الدرج: {money(d)}"))
+    hint = ("" if cls == "ok" else
+            ("<div style='font-size:13px;font-weight:700'>الفلوس اللي في الدرج أقل من المفروض.</div>" if d < 0 else
+             "<div style='font-size:13px;font-weight:700'>فلوس زيادة عن المسجّل. ممكن بيع اتعمل من غير فاتورة.</div>"))
+    return f"<div class='cl-res {cls}'><div>{html.escape(title)}</div><div class='v'>{txt}</div>{hint}</div>"
+
+
+def show_closing():
+    st.markdown(REPORTS_CSS + CONTROL_CSS, unsafe_allow_html=True)
+    st.markdown("<div class='page-title'>🔒 إقفال اليوم (جرد الدرج)</div>", unsafe_allow_html=True)
+    if st.session_state.get("cl_flash"):
+        kind, msg = st.session_state.pop("cl_flash")
+        (st.success if kind == "ok" else st.markdown)(msg, **({} if kind == "ok" else {"unsafe_allow_html": True}))
+
+    admin = is_admin()
+    today = datetime.now().date()
+    if admin:
+        day = st.date_input("يوم الإقفال", value=today, max_value=today, key="cl_day")
+    else:
+        day = today
+        st.caption(f"إقفال يوم {today}. عدّ الفلوس اللي في الدرج واكتبها هنا قبل ما تمشي.")
+    day_s = str(day)
+
+    prev = q_df("SELECT closed_at, user FROM cash_closings WHERE close_day=? ORDER BY id DESC", (day_s,))
+    if not prev.empty:
+        st.warning(f"اليوم ده اتقفل قبل كده {len(prev)} مرة (آخر مرة {prev.iloc[0]['closed_at'][11:16]} "
+                   f"بواسطة {prev.iloc[0]['user']}). لو سجّلت تاني هيتسجل إقفال جديد، والقديم هيفضل في السجل.")
+
+    ver = st.session_state.get("cl_ver", 0)
+    with st.container(border=True):
+        st.markdown("**1️⃣ عدّ الكاش اللي في الدرج**")
+        st.caption("اكتب عدد كل فئة. عدّ كل الكاش اللي في الدرج، ومعاه الفكة اللي كانت فيه من الصبح.")
+        counted = 0.0
+        cols = st.columns(4)
+        for i, (val, label) in enumerate(KWD_DENOMS):
+            n = cols[i % 4].number_input(label, min_value=0, step=1, value=0, key=f"den_{i}_{ver}")
+            counted += n * val
+        counted = round(counted, 3)
+        st.markdown(f"<div class='cl-big'><small>إجمالي الكاش المعدود</small>{counted:.3f} د.ك</div>", unsafe_allow_html=True)
+
+    with st.container(border=True):
+        st.markdown("**2️⃣ الكي نت وومض** (اختياري)")
+        c1, c2 = st.columns(2)
+        knet_t = c1.number_input("إجمالي جهاز الكي نت النهارده (من تقرير الجهاز)", min_value=0.0, step=0.5,
+                                 format="%.3f", key=f"cl_knet_{ver}")
+        wamd_t = c2.number_input("إجمالي تحويلات ومض اللي وصلت النهارده", min_value=0.0, step=0.5,
+                                 format="%.3f", key=f"cl_wamd_{ver}")
+        st.caption("سيبهم صفر لو مش معاك الرقم. لو كتبتهم البرنامج بيقارنهم بالمسجّل عشان يكشف فاتورة كاش اتسجّلت كي نت.")
+
+    with st.container(border=True):
+        st.markdown("**3️⃣ الفلوس اللي اتسحبت من الدرج**")
+        c1, c2 = st.columns(2)
+        taken = c1.number_input("المبلغ اللي اتسحب (للمالك أو البنك)", min_value=0.0, step=1.0, format="%.3f",
+                                key=f"cl_taken_{ver}")
+        left = round(counted - taken, 3)
+        c2.markdown(f"<div class='cl-big'><small>هيفضل في الدرج لبكرة (فكة)</small>{left:.3f} د.ك</div>", unsafe_allow_html=True)
+        notes = st.text_input("ملاحظات (لو فيه حاجة حصلت النهارده)", key=f"cl_notes_{ver}")
+
+    f = day_cash_figures(day_s)
+    opening_def = last_left_in_drawer(day_s)
+    if admin:
+        with st.container(border=True):
+            st.markdown("**💼 حساب المفروض في الدرج** (بيظهر للمدير والمحاسب بس)")
+            opening = st.number_input("رصيد الدرج أول اليوم (الفكة)", min_value=0.0, value=float(opening_def), step=1.0,
+                                      format="%.3f", key=f"cl_open_{day_s}_{ver}",
+                                      help="بيتملى تلقائياً من آخر إقفال (اللي فضل في الدرج). عدّله لو مختلف.")
+            exp_now = expected_cash(opening, f)
+            lines = [("رصيد أول اليوم", opening, "+"), ("مبيعات الكاش", f["cash_sales"], "+"),
+                     ("مصروفات اتدفعت كاش", f["cash_exp"], "−"), ("مشتريات اتدفعت كاش", f["cash_pur"], "−"),
+                     ("سلف اتصرفت", f["cash_adv"], "−")]
+            st.markdown("".join(f"<div class='cl-line'><span>{sgn} {t}</span><span>{money(v)}</span></div>" for t, v, sgn in lines)
+                        + f"<div class='cl-line tot'><span>المفروض في الدرج</span><span>{money(exp_now)}</span></div>",
+                        unsafe_allow_html=True)
+            if counted > 0:
+                st.markdown(diff_box(round(counted - exp_now, 3), "مقارنة بالمعدود فوق"), unsafe_allow_html=True)
+    else:
+        opening = opening_def
+
+    if st.button("🔒 تسجيل الإقفال", type="primary", use_container_width=True, key="cl_save"):
+        if counted <= 0:
+            st.error("اكتب عدد الفلوس اللي في الدرج الأول.")
+            return
+        if taken > counted:
+            st.error("المبلغ المسحوب أكبر من اللي في الدرج.")
+            return
+        exp_v = expected_cash(opening, f)
+        diff = round(counted - exp_v, 3)
+        q_exec("""INSERT INTO cash_closings(close_day, closed_at, user, opening_float, cash_sales, cash_expenses,
+                      cash_purchases, cash_advances, expected, counted, difference, knet_system, knet_terminal,
+                      wamd_system, wamd_received, taken_out, left_in_drawer, notes)
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (day_s, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), st.session_state["username"], opening,
+                f["cash_sales"], f["cash_exp"], f["cash_pur"], f["cash_adv"], exp_v, counted, diff,
+                round(f["knet"], 3), knet_t, round(f["wamd"], 3), wamd_t, taken, left, (notes or "").strip()))
+        st.session_state["cl_ver"] = ver + 1
+        if admin:
+            st.session_state["cl_flash"] = ("box", diff_box(diff, f"تم تسجيل إقفال يوم {day_s}: المعدود {money(counted)} والمفروض {money(exp_v)}"))
+        else:
+            st.session_state["cl_flash"] = ("ok", "تم تسجيل الإقفال ✅ شكراً.")
+        st.rerun()
+
+    if admin:
+        hist = q_df("""SELECT close_day, closed_at, user, expected, counted, difference, taken_out, left_in_drawer, notes
+                       FROM cash_closings ORDER BY close_day DESC, id DESC LIMIT 15""")
+        if not hist.empty:
+            st.markdown("#### آخر الإقفالات")
+            hist["الحالة"] = hist["difference"].map(diff_label)
+            hist["closed_at"] = hist["closed_at"].astype(str).str[11:16]
+            st.dataframe(hist.rename(columns={"close_day": "اليوم", "closed_at": "الساعة", "user": "قفله",
+                                              "expected": "المفروض", "counted": "المعدود", "difference": "الفرق",
+                                              "taken_out": "اتسحب", "left_in_drawer": "فضل في الدرج", "notes": "ملاحظات"}),
+                         use_container_width=True, hide_index=True,
+                         column_config={c: st.column_config.NumberColumn(format="%.3f")
+                                        for c in ["المفروض", "المعدود", "الفرق", "اتسحب", "فضل في الدرج"]})
+
+
+def control_settings():
+    with st.expander("⚙️ حدود التنبيه"):
+        c1, c2, c3, c4 = st.columns(4)
+        v1 = c1.number_input("فرق الدرج اللي يستاهل تنبيه (د.ك)", min_value=0.0, step=0.25, format="%.3f",
+                             value=ctl_setting("ctl_short_limit"), key="ctl_in_short")
+        v2 = c2.number_input("فرق الكي نت/ومض اللي يستاهل تنبيه (د.ك)", min_value=0.0, step=0.25, format="%.3f",
+                             value=ctl_setting("ctl_card_limit"), key="ctl_in_card")
+        v3 = c3.number_input("نسبة الإلغاء من مبيعات الكاشير (%)", min_value=0.0, step=0.5,
+                             value=ctl_setting("ctl_cancel_pct"), key="ctl_in_pct")
+        v4 = c4.number_input("مرات إعادة الطباعة في اليوم", min_value=1, step=1,
+                             value=int(ctl_setting("ctl_reprint_day")), key="ctl_in_rep")
+        v5 = st.toggle("السلف بتتصرف كاش من الدرج", value=bool(ctl_setting("ctl_adv_drawer")), key="ctl_in_adv")
+        if st.button("💾 حفظ الحدود", key="ctl_save"):
+            for k, v in (("ctl_short_limit", v1), ("ctl_card_limit", v2), ("ctl_cancel_pct", v3),
+                         ("ctl_reprint_day", v4), ("ctl_adv_drawer", 1 if v5 else 0)):
+                set_setting(k, v)
+            st.success("تم الحفظ.")
+            st.rerun()
+
+
+def show_control():
+    st.markdown("<div class='page-title'>🕵️ الرقابة وكشف السرقة</div>", unsafe_allow_html=True)
+    a, b = period_picker("ctl", 1)
+    st.markdown(CONTROL_CSS, unsafe_allow_html=True)
+    if b < a:
+        st.warning("تاريخ البداية أكبر من تاريخ النهاية.")
+        return
+    d_from, d_to = str(a), str(b)
+    today_s = str(datetime.now().date())
+    short_lim, card_lim = ctl_setting("ctl_short_limit"), ctl_setting("ctl_card_limit")
+    pct_lim, rep_lim = ctl_setting("ctl_cancel_pct"), ctl_setting("ctl_reprint_day")
+
+    figs = period_cash_figures(d_from, d_to)
+    cl_all = q_df("SELECT * FROM cash_closings WHERE close_day BETWEEN ? AND ? ORDER BY close_day, id", (d_from, d_to))
+    ev = q_df("SELECT * FROM audit_log WHERE substr(date, 1, 10) BETWEEN ? AND ? ORDER BY id DESC", (d_from, d_to))
+    sales_u = q_df("""SELECT user, COALESCE(SUM(total), 0) AS t, COUNT(DISTINCT receipt_no) AS n FROM sales
+                      WHERE substr(date, 1, 10) BETWEEN ? AND ? GROUP BY user""", (d_from, d_to))
+
+    flags = []  # (اللون، النص)
+
+    # ----- الإقفالات: آخر إقفال لكل يوم، والفرق بالأرقام الحالية -----
+    latest = cl_all.drop_duplicates("close_day", keep="last") if not cl_all.empty else cl_all
+    rows = []
+    for _, r in latest.iterrows():
+        f = {k: float(v) for k, v in figs.loc[r["close_day"]].items()} if r["close_day"] in figs.index else \
+            {k: 0.0 for k in figs.columns}
+        exp_v = expected_cash(float(r["opening_float"] or 0), f)
+        diff = round(float(r["counted"] or 0) - exp_v, 3)
+        rows.append({"اليوم": r["close_day"], "قفله": r["user"], "الساعة": str(r["closed_at"])[11:16],
+                     "أول اليوم": float(r["opening_float"] or 0), "مبيعات كاش": f["cash_sales"],
+                     "مصروفات ومشتريات كاش": f["cash_exp"] + f["cash_pur"], "سلف": f["cash_adv"],
+                     "المفروض": exp_v, "المعدود": float(r["counted"] or 0), "الفرق": diff, "الحالة": diff_label(diff),
+                     "كي نت (سيستم)": f["knet"], "كي نت (الجهاز)": float(r["knet_terminal"] or 0),
+                     "ومض (سيستم)": f["wamd"], "ومض (وصل)": float(r["wamd_received"] or 0), "ملاحظات": r["notes"] or ""})
+        who = html.escape(str(r["user"]))
+        if diff < -short_lim:
+            flags.append(("red", f"عجز <b>{money(-diff)}</b> في درج يوم {r['close_day']} (قفله {who})."))
+        elif diff > short_lim:
+            flags.append(("amber", f"زيادة <b>{money(diff)}</b> في درج يوم {r['close_day']} (قفله {who}). "
+                                   "الزيادة معناها غالباً إن فيه بيع اتعمل من غير ما يتسجل."))
+        for name, short, sys_v, real_v in (("الكي نت", "كي نت", f["knet"], float(r["knet_terminal"] or 0)),
+                                           ("ومض", "ومض", f["wamd"], float(r["wamd_received"] or 0))):
+            if real_v > 0 and abs(sys_v - real_v) > card_lim:
+                if sys_v > real_v:
+                    flags.append(("red", f"يوم {r['close_day']}: {name} المسجّل في البرنامج {money(sys_v)} وأكتر من اللي وصل فعلاً "
+                                         f"{money(real_v)}. ممكن فاتورة اتدفعت كاش واتسجّلت {short}."))
+                else:
+                    flags.append(("amber", f"يوم {r['close_day']}: {name} اللي وصل {money(real_v)} أكتر من المسجّل "
+                                           f"{money(sys_v)}. ممكن فاتورة اتسجّلت كاش غلط."))
+    closings = pd.DataFrame(rows)
+
+    if not cl_all.empty:
+        multi = cl_all.groupby("close_day").size()
+        for d, n in multi[multi > 1].items():
+            flags.append(("amber", f"يوم {d} اتقفل {n} مرات. الحساب على آخر إقفال."))
+
+    closed_days = set(latest["close_day"]) if not cl_all.empty else set()
+    open_days = [d for d in figs.index if d < today_s and figs.loc[d, "cash_sales"] > 0 and d not in closed_days]
+    for d in open_days:
+        flags.append(("amber", f"يوم {d} فيه مبيعات كاش {money(figs.loc[d, 'cash_sales'])} ومحدش قفل الدرج."))
+
+    # ----- سجل الأحداث -----
+    if not ev.empty:
+        ev["after_pay"] = ev["after_pay"].fillna(0).astype(int)
+        ev["amount"] = ev["amount"].fillna(0).astype(float)
+        ev["d"] = ev["date"].astype(str).str[:10]
+    cancels = ev[ev["action"].isin([EV_CANCEL, EV_REDUCE])] if not ev.empty else ev
+    after = cancels[cancels["after_pay"] == 1] if not ev.empty else ev
+    reprints = ev[ev["action"] == EV_REPRINT] if not ev.empty else ev
+
+    for _, r in after.head(15).iterrows():
+        flags.append(("red", f"{html.escape(str(r['user']))} عمل «{r['action']}» بعد ما فتح شاشة الدفع: "
+                             f"{html.escape(str(r['item']))} بقيمة <b>{money(r['amount'])}</b> ({str(r['date'])[:16]})."))
+    if len(after) > 15:
+        flags.append(("red", f"و {len(after) - 15} حالة تانية بعد فتح الدفع. شوفهم في السجل تحت."))
+
+    sales_map = dict(zip(sales_u["user"], sales_u["t"])) if not sales_u.empty else {}
+    if not cancels.empty:
+        for u, g in cancels.groupby("user"):
+            s_v = float(sales_map.get(u, 0))
+            c_v = float(g["amount"].sum())
+            if s_v > 0 and c_v / s_v * 100 > pct_lim:
+                flags.append(("amber", f"{html.escape(str(u))} لغى وقلّل أصناف بقيمة <b>{money(c_v)}</b> "
+                                       f"= {c_v / s_v * 100:.1f}% من مبيعاته ({money(s_v)})، والحد {pct_lim:g}%."))
+    if not reprints.empty:
+        rep_c = reprints.groupby(["user", "d"]).size()
+        for (u, d), n in rep_c[rep_c > rep_lim].items():
+            flags.append(("amber", f"{html.escape(str(u))} أعاد طباعة فواتير {n} مرات يوم {d}. "
+                                   "إعادة طباعة فاتورة قديمة ممكن تتدّي لزبون جديد وفلوسه ما تتسجلش."))
+    if not ev.empty:
+        for _, r in ev[ev["action"] == EV_DELETE].iterrows():
+            flags.append(("amber", f"{html.escape(str(r['user']))} حذف {html.escape(str(r['item']))} "
+                                   f"({html.escape(str(r['details']))}) يوم {r['d']}."))
+        for _, r in ev[ev["action"] == EV_LOGOUT_OPEN].iterrows():
+            flags.append(("amber", f"{html.escape(str(r['user']))} خرج من البرنامج وفيه طلب مش مدفوع بقيمة "
+                                   f"{money(r['amount'])} ({str(r['date'])[:16]})."))
+
+    # ----- المؤشرات -----
+    shortage = float(-closings.loc[closings["الفرق"] < 0, "الفرق"].sum()) if not closings.empty else 0.0
+    surplus = float(closings.loc[closings["الفرق"] > 0, "الفرق"].sum()) if not closings.empty else 0.0
+    kpi_cards([
+        ("🔴 إجمالي العجز", money(shortage), f"<div class='d {'down' if shortage else 'flat'}'>"
+                                             f"{int((closings['الفرق'] < 0).sum()) if not closings.empty else 0} يوم فيه عجز</div>", "#dc2626"),
+        ("🟡 إجمالي الزيادة", money(surplus), "<div class='d flat'>فلوس زيادة عن المسجّل</div>", "#f59e0b"),
+        ("📅 أيام من غير إقفال", f"{len(open_days)}", f"<div class='d flat'>من {len(figs.index)} يوم فيه حركة</div>", "#64748b"),
+        ("🗑️ إلغاء وتقليل أصناف", money(cancels["amount"].sum() if not cancels.empty else 0),
+         f"<div class='d flat'>{len(cancels)} مرة</div>", "#8b5cf6"),
+        ("⚠️ بعد فتح الدفع", f"{len(after)}", f"<div class='d {'down' if len(after) else 'flat'}'>"
+                                              f"بقيمة {money(after['amount'].sum() if not after.empty else 0)}</div>", "#ef4444"),
+        ("🖨️ إعادة طباعة", f"{len(reprints)}", "<div class='d flat'>فاتورة</div>", "#0ea5e9"),
+    ])
+
+    order = {"red": 0, "amber": 1}
+    flags.sort(key=lambda x: order[x[0]])
+    st.markdown("<div class='rp-card'><h4>🚩 تنبيهات الفترة</h4>" + (
+        "".join(f"<div class='fl {c}'>{t}</div>" for c, t in flags) if flags else
+        "<div class='fl ok'>مفيش حاجة غريبة في الفترة دي ✅</div>") + "</div>", unsafe_allow_html=True)
+
+    st.markdown("#### 🔒 إقفالات الدرج")
+    if closings.empty:
+        st.info("مفيش إقفالات في الفترة دي. الكاشير يقفل من صفحة «🔒 إقفال اليوم» آخر كل يوم.")
+    else:
+        money_cols = ["أول اليوم", "مبيعات كاش", "مصروفات ومشتريات كاش", "سلف", "المفروض", "المعدود", "الفرق",
+                      "كي نت (سيستم)", "كي نت (الجهاز)", "ومض (سيستم)", "ومض (وصل)"]
+        st.dataframe(closings.sort_values("اليوم", ascending=False), use_container_width=True, hide_index=True,
+                     column_config={c: st.column_config.NumberColumn(format="%.3f") for c in money_cols})
+        st.markdown("<div class='rp-note'>الفرق = المعدود − (أول اليوم + مبيعات الكاش − المصروفات والمشتريات الكاش − السلف). "
+                    "بيتحسب بالأرقام الحالية، فلو اتسجّل مصروف بعد الإقفال الفرق بيتعدّل لوحده. "
+                    "كي نت الجهاز وومض بيظهروا صفر لو الكاشير ما كتبهمش.</div>", unsafe_allow_html=True)
+
+    st.markdown("#### 👤 حسب الكاشير")
+    users = sorted({str(x) for x in (list(sales_map) + (list(ev["user"]) if not ev.empty else []) +
+                                     (list(closings["قفله"]) if not closings.empty else [])) if x is not None})
+    if users:
+        urows = []
+        for u in users:
+            cu = cancels[cancels["user"] == u] if not cancels.empty else cancels
+            s_v = float(sales_map.get(u, 0))
+            urows.append({
+                "الكاشير": u, "المبيعات": s_v,
+                "الفواتير": int(sales_u.loc[sales_u["user"] == u, "n"].sum()) if not sales_u.empty else 0,
+                "مرات الإلغاء والتقليل": len(cu), "قيمة الإلغاء": float(cu["amount"].sum()) if not cu.empty else 0.0,
+                "نسبة الإلغاء %": round(float(cu["amount"].sum()) / s_v * 100, 1) if s_v and not cu.empty else 0.0,
+                "بعد فتح الدفع": int((cu["after_pay"] == 1).sum()) if not cu.empty else 0,
+                "إعادة طباعة": int((reprints["user"] == u).sum()) if not reprints.empty else 0,
+                "فرق الإقفالات": float(closings.loc[closings["قفله"] == u, "الفرق"].sum()) if not closings.empty else 0.0,
+            })
+        st.dataframe(pd.DataFrame(urows), use_container_width=True, hide_index=True,
+                     column_config={c: st.column_config.NumberColumn(format="%.3f")
+                                    for c in ["المبيعات", "قيمة الإلغاء", "فرق الإقفالات"]})
+    else:
+        st.info("مفيش حركة في الفترة دي.")
+
+    st.markdown("#### 📜 سجل الأحداث")
+    if ev.empty:
+        st.info("مفيش أحداث متسجلة في الفترة دي.")
+    else:
+        c1, c2 = st.columns(2)
+        f_act = c1.selectbox("نوع الحدث", ["الكل"] + sorted(ev["action"].dropna().unique().tolist()), key="ctl_f_act")
+        f_usr = c2.selectbox("المستخدم", ["الكل"] + sorted(ev["user"].dropna().astype(str).unique().tolist()), key="ctl_f_usr")
+        v = ev
+        if f_act != "الكل":
+            v = v[v["action"] == f_act]
+        if f_usr != "الكل":
+            v = v[v["user"].astype(str) == f_usr]
+        v = v.assign(after_pay=v["after_pay"].map({1: "⚠️ نعم", 0: ""}))
+        st.dataframe(v[["date", "user", "action", "item", "qty", "amount", "after_pay", "ref", "details"]].rename(columns={
+            "date": "الوقت", "user": "المستخدم", "action": "الحدث", "item": "الصنف / التفاصيل", "qty": "الكمية",
+            "amount": "القيمة", "after_pay": "بعد فتح الدفع", "ref": "مرجع", "details": "ملاحظة"}),
+            use_container_width=True, hide_index=True,
+            column_config={"القيمة": st.column_config.NumberColumn(format="%.3f")})
+
+    control_settings()
+
+
 # ---------- الشريط العلوي والتنقل ----------
 NAV_PAGES = [
     ("cashier", "🧾 الكاشير", False),
@@ -2447,6 +2908,8 @@ NAV_PAGES = [
     ("expenses", "💸 المصروفات", True),
     ("staff", "👥 الموظفين والرواتب", True),
     ("reports", "📈 التقارير", True),
+    ("close", "🔒 إقفال اليوم", False),
+    ("control", "🕵️ الرقابة", True),
     ("settings", "⚙️ الاعدادات", False),
 ]
 
@@ -2471,6 +2934,11 @@ def render_top_bar():
                     st.rerun()
         with cols[-1]:
             if st.button("خروج", key="nav_logout", use_container_width=True):
+                cart = st.session_state.get("cart") or []
+                if cart:
+                    log_event(EV_LOGOUT_OPEN, "، ".join(f"{r['item']} ×{r['qty']}" for r in cart),
+                              sum(r["qty"] for r in cart), sum(r["price"] * r["qty"] for r in cart),
+                              after_pay=st.session_state.get("pay_opened", False))
                 st.session_state.clear()
                 st.rerun()
 
@@ -2481,6 +2949,8 @@ PAGE_FUNCS = {
     "expenses": lambda: show_expenses(),
     "staff": lambda: show_staff(),
     "reports": lambda: show_reports(),
+    "close": lambda: show_closing(),
+    "control": lambda: show_control(),
     "settings": lambda: (show_settings(), app_commission_settings(), backup_restore(), manage_users()),
 }
 
