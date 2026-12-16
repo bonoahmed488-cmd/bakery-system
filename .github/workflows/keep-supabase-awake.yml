@@ -28,8 +28,16 @@ jobs:
             exit 1
           fi
           python - <<'PY'
-          import os, psycopg2
-          conn = psycopg2.connect(os.environ["DATABASE_URL"], connect_timeout=30)
+          import os, sys, psycopg2
+          url = os.environ["DATABASE_URL"].strip()
+          # يقبل السطر حتى لو اتنسخ بـ DATABASE_URL = وعلامات التنصيص من أسرار Streamlit
+          if url.upper().startswith("DATABASE_URL"):
+              url = url.split("=", 1)[1].strip()
+          url = url.strip().strip('"').strip("'").strip()
+          if not url.startswith(("postgres://", "postgresql://")):
+              print("::error::DATABASE_URL secret must start with postgresql:// (check what was pasted).")
+              sys.exit(1)
+          conn = psycopg2.connect(url, connect_timeout=30)
           with conn, conn.cursor() as cur:
               cur.execute("SELECT now()")
               print("Database time:", cur.fetchone()[0])
